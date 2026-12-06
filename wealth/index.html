@@ -975,7 +975,7 @@ function payDebt(id){
     note:`المتبقي: <b>${money(d.amount)}</b>${d.monthly ? ` · القسط الشهري: ${money(d.monthly)}` : ''}`,
     fields:[
       moneyField('amount', 'المبلغ المسدّد', suggest),
-      {id:'date', label:'تاريخ التسديد (هجري)', type:'hdate', value:todayISO()},
+      {id:'date', label:'التاريخ', type:'date', value:todayISO()},
       {id:'from', label:'سدّدته من', type:'select', options:sourceOptions('لا تخصم من أي استثمار'), value:defaultSource(), hint:'يُخصم المبلغ من قيمة هذا الاستثمار تلقائيًا.'},
       {id:'asExpense', type:'check', label:'سجّلها أيضًا ضمن مصروفات الشهر', value:!!d.monthly, hint:'تظهر تحت بند «سداد ديون وأقساط» وتدخل في الميزانية.'},
       {id:'note', label:'ملاحظة', type:'text', placeholder:'مثلًا: قسط ديسمبر'}
@@ -1048,7 +1048,7 @@ function renderDebts(){
         <div class="list">${all.length ? all.map(p => `
           <button class="item" data-debt-pay="${p.debt.id}|${p.id}">
             <span class="t">${esc(p.debt.name)}</span>
-            <span class="s">${fmtHijri(p.date)} · ${fmtDate(p.date)}${p.from ? ' · من ' + esc(p.from) : ''}${p.note ? ' · ' + esc(p.note) : ''}</span>
+            <span class="s">${fmtDate(p.date)}${p.from ? ' · من ' + esc(p.from) : ''}${p.note ? ' · ' + esc(p.note) : ''}</span>
             <span class="amt up">${money(p.amount)}</span></button>`).join('') :
           `<div class="empty">لما تسدّد دفعة من أي دين تظهر هنا.</div>`}</div>
       </div>
@@ -1062,7 +1062,7 @@ function renderDebts(){
     const d = core.debts.find(x => x.id === did); if (!d) return;
     const p = (d.payments || []).find(x => x.id === pid); if (!p) return;
     openSheet({
-      title:'دفعة تسديد', note:`${esc(d.name)} — ${money(p.amount)} بتاريخ ${fmtHijri(p.date)}<br>حذف الدفعة يرجّع المبلغ للمتبقي من الدين${p.exp ? ' ويحذفها من المصروفات' : ''}.`,
+      title:'دفعة تسديد', note:`${esc(d.name)} — ${money(p.amount)} بتاريخ ${fmtDate(p.date)}<br>حذف الدفعة يرجّع المبلغ للمتبقي من الدين${p.exp ? ' ويحذفها من المصروفات' : ''}.`,
       fields:[{id:'note', label:'ملاحظة', type:'text', value:p.note}],
       onSave:v2 => { p.note = v2.note; save('core'); },
       deleteLabel:'حذف الدفعة',
@@ -1120,7 +1120,7 @@ function renderInvest(){
         <div class="list">${allDist.length ? allDist.map(x => `
           <button class="item" data-dist="${x.inv.id}|${x.id}">
             <span class="t">${esc(x.inv.name)}</span>
-            <span class="s">${fmtDate(x.date)} · ${fmtHijri(x.date)}${x.to ? ' · أُودع في ' + esc(x.to) : ''}${x.note ? ' · ' + esc(x.note) : ''}</span>
+            <span class="s">${fmtDate(x.date)}${x.to ? ' · أُودع في ' + esc(x.to) : ''}${x.note ? ' · ' + esc(x.note) : ''}</span>
             <span class="amt up">${money(x.amount, true)}</span></button>`).join('') :
           `<div class="empty">لما تستلم أرباح موزّعة من أي استثمار، سجّلها من زر «أضف توزيع أرباح».</div>`}</div>
       </div>
@@ -1165,7 +1165,7 @@ function addDist(id){
     note:'المبلغ ينضاف لربح هذا الاستثمار.',
     fields:[
       moneyField('amount', 'مبلغ التوزيع', ''),
-      {id:'date', label:'تاريخ الاستلام', type:'date', value:todayISO(), hint:`اليوم: ${fmtHijri(todayISO())}`},
+      {id:'date', label:'تاريخ الاستلام', type:'date', value:todayISO()},
       {id:'to', label:'أودعتها في', type:'select', options:targets, value:defTo, hint:'تنضاف لرصيد هذا الحساب، وتدخل في حساب الخمس لأنها غير مخمّسة.'},
       {id:'note', label:'ملاحظة', type:'text', placeholder:'مثلًا: توزيعات الربع الثالث'}
     ],
