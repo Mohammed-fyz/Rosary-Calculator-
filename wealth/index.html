@@ -413,9 +413,9 @@ function demoData(){
     {id:uid(), name:'بيتكوين', type:'crypto', cost:6000, value:5150, khumsed:0, note:''},
   ];
   c.debts = [
-    {id:uid(), name:'قسط السيارة', original:36000, amount:14000, monthly:1500, due:27, deductible:false, note:'',
+    {id:uid(), name:'قسط السيارة', original:36000, amount:14000, monthly:1500, due:27, note:'',
       payments:[{id:uid(), date:`${shiftMonth(monthKeyOf(todayISO()), -1)}-27`, amount:1500, from:'', note:''}]},
-    {id:uid(), name:'سلفة من أخوي', original:3000, amount:2000, monthly:0, due:null, deductible:true, note:'',
+    {id:uid(), name:'سلفة من أخوي', original:3000, amount:2000, monthly:0, due:null, note:'',
       payments:[{id:uid(), date:`${monthKeyOf(todayISO())}-02`, amount:1000, from:'', note:'نقد'}]},
   ];
   const m = {};
@@ -549,7 +549,7 @@ function khumsCalc(){
   core.investments.forEach(i => rows.push({id:i.id, kind:INV_TYPES[i.type] || 'استثمار', name:i.name, value:+i.value||0, khumsed:Math.min(+i.khumsed||0, +i.value||0)}));
   rows.forEach(r => r.un = Math.max(0, r.value - r.khumsed));
   const gross = sum(rows, r => r.un);
-  const debtsDed = sum(core.debts.filter(d => d.deductible), d => d.amount);
+  const debtsDed = sum(core.debts.filter(d => d.amount > 0), d => d.amount);
   const credit = +core.khums.credit || 0;
   const base = Math.max(0, gross - debtsDed - credit);
   return {rows, gross, debtsDed, credit, base, due: r2(base * KHUMS_RATE)};
@@ -912,7 +912,6 @@ function editDebt(id){
       moneyField('amount', 'المبلغ المتبقي', d ? d.amount : ''),
       {...moneyField('monthly', 'القسط الشهري', d ? d.monthly : '', 'اختياري — يُقترح تلقائيًا عند التسديد.'), optional:true},
       {id:'due', label:'يوم السداد في الشهر', type:'select', options:[['', '—'], ...Array.from({length:31}, (_, i) => [i + 1, String(i + 1)])], value:d?.due || ''},
-      {id:'deductible', type:'check', label:'يُخصم من حساب الخمس', value:d ? d.deductible : false, hint:'عادةً الدين اللي صُرف على مؤونة هذه السنة ولم يُسدَّد. راجع رأي مرجعك.'},
       {id:'note', label:'ملاحظة', type:'text', value:d?.note}
     ],
     onSave:v2 => {
@@ -1006,7 +1005,7 @@ function renderDebts(){
           return `<div class="debt${done ? ' done' : ''}">
             <div class="debt-top">
               <div><div class="t">${esc(d.name)}</div>
-                <div class="small muted">${done ? '<span class="chip good">✓ مسدّد بالكامل</span>' : `${d.monthly ? `قسط ${money(d.monthly)}${d.due ? ` · يوم ${d.due}` : ''}` : 'بدون قسط محدد'}`}${d.deductible ? ' · يُخصم من الخمس' : ''}</div></div>
+                <div class="small muted">${done ? '<span class="chip good">✓ مسدّد بالكامل</span>' : `${d.monthly ? `قسط ${money(d.monthly)}${d.due ? ` · يوم ${d.due}` : ''}` : 'بدون قسط محدد'}`}</div></div>
               <div class="amt ${done ? '' : 'down'}">${money(d.amount)}<div class="small muted" style="font-weight:500">متبقي</div></div>
             </div>
             <div class="meter"><div style="width:${p}%"></div></div>
@@ -1195,9 +1194,11 @@ function renderKhums(){
         <div class="panel-head"><h2>طريقة الحساب</h2></div>
         <div class="formula">
           <div><span>الاستثمارات غير المخمّسة</span><span>${money(K.gross)}</span></div>
-          <div><span>ناقص الديون المخصومة</span><span>− ${money(K.debtsDed)}</span></div>
+          <div><span>ناقص ديوني <a href="#debts" class="small" style="color:var(--accent)">(${core.debts.filter(d => d.amount > 0).length} دين)</a></span><span class="down">− ${money(K.debtsDed)}</span></div>
+          ${core.debts.filter(d => d.amount > 0).map(d => `<div class="small muted" style="border-bottom:0;padding-block:0 2px;font-weight:400"><span>· ${esc(d.name)}</span><span>${money(d.amount)}</span></div>`).join('')}
           ${K.credit ? `<div><span>ناقص ما طهّرته الدفعات الجزئية</span><span>− ${money(K.credit)}</span></div>` : ''}
           <div><span>الفائض الخاضع للخمس</span><span>${money(K.base)}</span></div>
+          ${K.debtsDed > 0 && K.base === 0 && K.gross > 0 ? `<div class="small muted" style="border-bottom:0;font-weight:400">ديونك أكثر من استثماراتك غير المخمّسة، فما عليك خمس حاليًا.</div>` : ''}
           <div><span>الخمس (٢٠٪)</span><span style="color:var(--brass)">${money(K.due)}</span></div>
         </div>
       </div>
