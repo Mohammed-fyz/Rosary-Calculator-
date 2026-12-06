@@ -375,6 +375,17 @@ function hijri(iso){
 }
 function fmtHijri(iso){ const h = hijri(iso); return h ? `${h.d} ${HMONTHS[h.m-1]} ${h.y}هـ` : fmtDate(iso); }
 function addDays(iso, n){ const dt = isoToUTC(iso); dt.setUTCDate(dt.getUTCDate() + n); return utcToISO(dt); }
+// هجري ← ميلادي (أم القرى). إذا كان اليوم ٣٠ في شهر من ٢٩ يومًا يُؤخذ آخر الشهر.
+function hijriToISO(y, m, d){
+  const t = todayISO(), h = hijri(t); if (!h) return null;
+  const c = addDays(t, Math.round((y - h.y) * 354.367 + (m - h.m) * 29.53 + (d - h.d)));
+  let best = null, bestD = 0;
+  for (let k = -25; k <= 25; k++){
+    const iso = addDays(c, k), x = hijri(iso);
+    if (x && x.y === y && x.m === m){ if (x.d === d) return iso; if (x.d < d && x.d > bestD){ best = iso; bestD = x.d; } }
+  }
+  return best;
+}
 // أول يوم (للأمام أو للخلف من start) يوافق اليوم والشهر الهجري المطلوب؛ إذا كان الشهر ٢٩ يومًا واليوم المطلوب ٣٠ يُؤخذ آخر الشهر
 function findHijri(start, hm, hd, dir){
   for (let i = 0; i < 400; i++){
@@ -660,13 +671,20 @@ function openSheet(cfg){
       h += `<label class="check"><input type="checkbox" id="${id}" ${f.value ? 'checked' : ''}><span>${esc(f.label)}${f.hint ? `<br><span class="muted small">${esc(f.hint)}</span>` : ''}</span></label>`;
       return;
     }
-    h += `<div class="field"><label for="${id}">${esc(f.label)}</label>`;
+    h += `<div class="field"><label for="${id}${f.type === 'hdate' ? '_d' : ''}">${esc(f.label)}</label>`;
     if (f.type === 'select'){
       h += `<select id="${id}">${f.options.map(([v, t]) => `<option value="${esc(v)}" ${String(v) === String(f.value) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
     } else if (f.type === 'money'){
       h += `<div class="money-in"><input type="text" inputmode="decimal" id="${id}" value="${f.value === '' || f.value == null ? '' : esc(r2(f.value))}" autocomplete="off" placeholder="0"><span>${esc(core.currency)}</span></div>`;
     } else if (f.type === 'date'){
       h += `<input type="date" id="${id}" value="${esc(f.value || '')}">`;
+    } else if (f.type === 'hdate'){
+      const hv = hijri(f.value || todayISO()) || {y:1448, m:1, d:1};
+      h += `<div id="${id}" class="hdate" style="display:grid;grid-template-columns:1fr 1.6fr 1.2fr;gap:8px">
+        <select id="${id}_d" aria-label="اليوم">${Array.from({length:30}, (_, i) => `<option value="${i + 1}" ${i + 1 === hv.d ? 'selected' : ''}>${i + 1}</option>`).join('')}</select>
+        <select id="${id}_m" aria-label="الشهر الهجري">${HMONTHS.map((n, i) => `<option value="${i + 1}" ${i + 1 === hv.m ? 'selected' : ''}>${n}</option>`).join('')}</select>
+        <select id="${id}_y" aria-label="السنة الهجرية">${[hv.y - 3, hv.y - 2, hv.y - 1, hv.y, hv.y + 1].map(y => `<option value="${y}" ${y === hv.y ? 'selected' : ''}>${y}هـ</option>`).join('')}</select>
+      </div><span class="hint" id="${id}_g"></span>`;
     } else if (f.type === 'textarea'){
       h += `<textarea id="${id}" placeholder="${esc(f.placeholder || '')}">${esc(f.value || '')}</textarea>`;
     } else {
@@ -681,6 +699,14 @@ function openSheet(cfg){
         ${cfg.onSave ? `<button type="submit" class="btn ${cfg.danger ? 'danger solid' : 'primary'}">${esc(cfg.saveLabel || 'حفظ')}</button>` : ''}</div></div>`;
   if (cfg.extra) h += `<div class="extra">${cfg.extra}</div>`;
   sheetForm.innerHTML = h;
+  (cfg.fields || []).filter(f => f.type === 'hdate').forEach(f => {
+    const id = 'f_' + f.id, upd = () => {
+      const iso = readHdate(id);
+      $('#' + id + '_g').textContent = iso ? `يوافق ${fmtDate(iso)} ميلادي` : 'تاريخ غير صحيح';
+    };
+    ['_d', '_m', '_y'].forEach(k => $('#' + id + k).addEventListener('change', upd));
+    upd();
+  });
   scrim.hidden = false;
   document.body.style.overflow = 'hidden';
   const first = sheetForm.querySelector('input:not([type=checkbox]),select,textarea');
@@ -692,6 +718,7 @@ function openSheet(cfg){
   };
   if (cfg.onOpen) cfg.onOpen();
 }
+function readHdate(id){ return hijriToISO(+$('#' + id + '_y').value, +$('#' + id + '_m').value, +$('#' + id + '_d').value); }
 function closeSheet(){ scrim.hidden = true; sheetCtx = null; document.body.style.overflow = ''; }
 function confirmSheet(text, yes, fn){ openSheet({title:'تأكيد', note:esc(text), fields:[], saveLabel:yes, danger:true, onSave:() => { fn(); return true; }, noFocus:true}); }
 scrim.addEventListener('click', e => { if (e.target === scrim) closeSheet(); });
@@ -704,6 +731,7 @@ sheetForm.addEventListener('submit', e => {
   (sheetCtx.fields || []).forEach(f => {
     const el = document.getElementById('f_' + f.id);
     if (!el) return;
+    if (f.type === 'hdate'){ const iso = readHdate('f_' + f.id); if (!iso && !err) err = `«${f.label}» غير صحيح.`; vals[f.id] = iso || ''; return; }
     if (f.type === 'check') vals[f.id] = el.checked;
     else if (f.type === 'money'){
       const raw = el.value.trim();
@@ -947,7 +975,7 @@ function payDebt(id){
     note:`المتبقي: <b>${money(d.amount)}</b>${d.monthly ? ` · القسط الشهري: ${money(d.monthly)}` : ''}`,
     fields:[
       moneyField('amount', 'المبلغ المسدّد', suggest),
-      {id:'date', label:'التاريخ', type:'date', value:todayISO()},
+      {id:'date', label:'تاريخ التسديد (هجري)', type:'hdate', value:todayISO()},
       {id:'from', label:'سدّدته من', type:'select', options:sourceOptions('لا تخصم من أي استثمار'), value:defaultSource(), hint:'يُخصم المبلغ من قيمة هذا الاستثمار تلقائيًا.'},
       {id:'asExpense', type:'check', label:'سجّلها أيضًا ضمن مصروفات الشهر', value:!!d.monthly, hint:'تظهر تحت بند «سداد ديون وأقساط» وتدخل في الميزانية.'},
       {id:'note', label:'ملاحظة', type:'text', placeholder:'مثلًا: قسط ديسمبر'}
@@ -1020,7 +1048,7 @@ function renderDebts(){
         <div class="list">${all.length ? all.map(p => `
           <button class="item" data-debt-pay="${p.debt.id}|${p.id}">
             <span class="t">${esc(p.debt.name)}</span>
-            <span class="s">${fmtDate(p.date)}${p.from ? ' · من ' + esc(p.from) : ''}${p.note ? ' · ' + esc(p.note) : ''}</span>
+            <span class="s">${fmtHijri(p.date)} · ${fmtDate(p.date)}${p.from ? ' · من ' + esc(p.from) : ''}${p.note ? ' · ' + esc(p.note) : ''}</span>
             <span class="amt up">${money(p.amount)}</span></button>`).join('') :
           `<div class="empty">لما تسدّد دفعة من أي دين تظهر هنا.</div>`}</div>
       </div>
@@ -1034,7 +1062,7 @@ function renderDebts(){
     const d = core.debts.find(x => x.id === did); if (!d) return;
     const p = (d.payments || []).find(x => x.id === pid); if (!p) return;
     openSheet({
-      title:'دفعة تسديد', note:`${esc(d.name)} — ${money(p.amount)} بتاريخ ${fmtDate(p.date)}<br>حذف الدفعة يرجّع المبلغ للمتبقي من الدين${p.exp ? ' ويحذفها من المصروفات' : ''}.`,
+      title:'دفعة تسديد', note:`${esc(d.name)} — ${money(p.amount)} بتاريخ ${fmtHijri(p.date)}<br>حذف الدفعة يرجّع المبلغ للمتبقي من الدين${p.exp ? ' ويحذفها من المصروفات' : ''}.`,
       fields:[{id:'note', label:'ملاحظة', type:'text', value:p.note}],
       onSave:v2 => { p.note = v2.note; save('core'); },
       deleteLabel:'حذف الدفعة',
@@ -1246,7 +1274,7 @@ function payKhums(){
   openSheet({
     title:'سجّل دفع الخمس',
     note:`المستحق حاليًا: <b>${money(K.due)}</b>. إذا دفعت المبلغ كامل، تُعتبر كل استثماراتك الحالية مخمّسة.`,
-    fields:[moneyField('amount', 'المبلغ المدفوع', K.due), {id:'date', label:'تاريخ الدفع (ميلادي)', type:'date', value:todayISO(), hint:`اليوم: ${fmtHijri(todayISO())}`},
+    fields:[moneyField('amount', 'المبلغ المدفوع', K.due), {id:'date', label:'تاريخ الدفع (هجري)', type:'hdate', value:todayISO()},
             {id:'from', label:'دفعته من', type:'select', options:sourceOptions('من خارج الاستثمارات'), value:defaultSource(), hint:'يُخصم المبلغ من قيمة هذا الاستثمار تلقائيًا.'},
             {id:'note', label:'ملاحظة', type:'text', placeholder:'مثلًا: لمكتب المرجع'}],
     onSave:v2 => {
