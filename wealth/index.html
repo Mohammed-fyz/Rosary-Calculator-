@@ -177,6 +177,18 @@
   .debt-meta{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:12.5px;color:var(--ink-3)}
   .debt.done .debt-top .t{color:var(--ink-3)}
 
+  /* ===== بطاقات الاستثمار ===== */
+  .inv{display:grid;gap:10px;padding:14px 2px;border-top:1px solid var(--line)}
+  .inv:first-child{border-top:0;padding-top:2px}
+  .inv-top{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+  .inv-top .t{font-weight:600;overflow-wrap:anywhere}
+  .inv-top .val{font-family:var(--font-display);font-weight:600;font-size:18px;text-align:end;white-space:nowrap}
+  .inv-grid{display:grid;gap:8px;grid-template-columns:repeat(2,minmax(0,1fr))}
+  @media (min-width:640px){.inv-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+  .inv-grid > div{background:var(--surface-2);border-radius:10px;padding:7px 10px;min-width:0}
+  .inv-grid b{display:block;font-size:14px;overflow-wrap:anywhere}
+  .inv-grid .dist{background:var(--accent-soft)}
+
   /* ===== المصروفات ===== */
   .month-nav{display:flex;align-items:center;gap:8px}
   .month-nav h2{min-width:130px;text-align:center}
@@ -396,7 +408,8 @@ function demoData(){
   c.investments = [
     {id:uid(), name:'الحساب الجاري — الراجحي', type:'bank', cost:18400, value:18400, khumsed:12000, note:''},
     {id:uid(), name:'محفظة أسهم تداول', type:'stocks', cost:25000, value:28750, khumsed:25000, note:''},
-    {id:uid(), name:'صندوق مرابحة', type:'funds', cost:15000, value:15620, khumsed:15000, note:''},
+    {id:uid(), name:'صندوق مرابحة', type:'funds', cost:15000, value:15620, khumsed:15000, note:'',
+      dist:[{id:uid(), date:`${shiftMonth(monthKeyOf(todayISO()), -3)}-15`, amount:210, to:'', toId:'', note:'توزيع ربعي'}]},
     {id:uid(), name:'بيتكوين', type:'crypto', cost:6000, value:5150, khumsed:0, note:''},
   ];
   c.debts = [
@@ -523,11 +536,13 @@ function save(...keys){
 }
 
 /* ================= الحسابات ================= */
+function distTotal(i){ return sum(i.dist || [], x => x.amount); }
 function totals(){
   const invValue = sum(core.investments, i => i.value);
   const invCost = sum(core.investments, i => i.cost);
+  const invDist = sum(core.investments, i => distTotal(i));
   const debts = sum(core.debts, d => d.amount);
-  return {invValue, invCost, invPL: invValue - invCost, debts, net: invValue - debts};
+  return {invValue, invCost, invDist, invPL: invValue - invCost + invDist, debts, net: invValue - debts};
 }
 function khumsCalc(){
   const rows = [];
@@ -1039,30 +1054,104 @@ function renderInvest(){
   const T = totals(), v = $('#view-invest');
   const pl = T.invPL, pct = T.invCost ? pl / T.invCost * 100 : 0;
   const inv = core.investments.slice().sort((a, b) => b.value - a.value);
+  const Y = khumsYear();
+  const allDist = [];
+  core.investments.forEach(i => (i.dist || []).forEach(x => allDist.push({...x, inv:i})));
+  allDist.sort((a, b) => b.date.localeCompare(a.date));
+  const distYear = sum(allDist.filter(x => x.date >= Y.prev), x => x.amount);
   v.innerHTML = `
     <div class="stats">
       <div class="stat"><span class="label">رأس المال</span><b>${money(T.invCost)}</b></div>
       <div class="stat"><span class="label">القيمة الحالية</span><b>${money(T.invValue)}</b></div>
-      <div class="stat"><span class="label">الربح / الخسارة</span><b class="${pl >= 0 ? 'up' : 'down'}">${money(pl, true)}</b><span class="small ${pl >= 0 ? 'up' : 'down'}">${pl >= 0 ? '▲' : '▼'} <span class="num">${fmt(Math.abs(pct))}%</span></span></div>
-      <div class="stat"><span class="label">الخمس المستحق عليها</span><b><a href="#khums" style="color:var(--brass)">${money(khumsCalc().due)}</a></b></div>
+      <div class="stat"><span class="label">إجمالي الربح (مع التوزيعات)</span><b class="${pl >= 0 ? 'up' : 'down'}">${money(pl, true)}</b><span class="small ${pl >= 0 ? 'up' : 'down'}">${pl >= 0 ? '▲' : '▼'} <span class="num">${fmt(Math.abs(pct))}%</span></span></div>
+      <div class="stat"><span class="label">التوزيعات المستلمة</span><b class="up">${money(T.invDist)}</b><span class="small muted">هذه السنة الخمسية: ${money(distYear)}</span></div>
     </div>
-    <div class="panel">
-      <div class="panel-head"><h2>استثماراتي</h2><button class="btn sm primary" id="addInv">+ أضف استثمار</button></div>
-      ${inv.length ? `<div class="table-wrap"><table>
-        <thead><tr><th>الاستثمار</th><th>النوع</th><th class="n">رأس المال</th><th class="n">القيمة الحالية</th><th class="n">الربح</th><th class="n">%</th><th class="n">يخضع للخمس</th><th></th></tr></thead>
-        <tbody>${inv.map(i => { const p = i.value - i.cost, pc = i.cost ? p / i.cost * 100 : 0; return `
-          <tr><td><b>${esc(i.name)}</b></td><td class="muted">${esc(INV_TYPES[i.type] || 'أخرى')}</td>
-          <td class="n">${money(i.cost)}</td><td class="n"><b>${money(i.value)}</b></td>
-          <td class="n ${p >= 0 ? 'up' : 'down'}">${money(p, true)}</td>
-          <td class="n"><span class="chip ${p >= 0 ? 'good' : 'bad'}">${p >= 0 ? '▲' : '▼'} <span class="num">${fmt(Math.abs(pc))}%</span></span></td>
-          <td class="n" style="color:var(--brass)">${(() => { const un = Math.max(0, i.value - Math.min(i.khumsed || 0, i.value)); return un ? money(un) : '<span class="muted">مخمّس</span>'; })()}</td>
-          <td><button class="btn sm" data-inv="${i.id}">تحديث</button></td></tr>`; }).join('')}</tbody></table></div>
-        <div style="margin-top:16px">${hBars(inv.filter(i => i.value > 0).map(i => ({name:i.name, value:i.value, vtext:`<span class="num">${T.invValue ? Math.round(i.value / T.invValue * 100) : 0}%</span>`, tip:`${i.name}: ${plain(i.value)}`})))}</div>` :
-        `<div class="empty">أضف أسهمك، صناديقك، أو أي استثمار وتابع ربحه.<button class="btn sm primary" id="addInv2">أضف أول استثمار</button></div>`}
+    <div class="grid2">
+      <div class="panel span2">
+        <div class="panel-head"><h2>استثماراتي</h2><button class="btn sm primary" id="addInv">+ أضف استثمار</button></div>
+        <div>${inv.length ? inv.map(i => {
+          const priceP = i.value - i.cost, dist = distTotal(i), totP = priceP + dist, pc = i.cost ? totP / i.cost * 100 : 0;
+          const un = Math.max(0, i.value - Math.min(i.khumsed || 0, i.value));
+          const last = (i.dist || []).slice().sort((a, b) => b.date.localeCompare(a.date))[0];
+          return `<div class="inv">
+            <div class="inv-top">
+              <div><div class="t">${esc(i.name)}</div><div class="small muted">${esc(INV_TYPES[i.type] || 'أخرى')} · ${un ? `يخضع للخمس: <span style="color:var(--brass)">${money(un)}</span>` : 'مخمّس'}</div></div>
+              <div class="val">${money(i.value)}<div class="small ${totP >= 0 ? 'up' : 'down'}" style="font-family:var(--font-body);font-weight:600">${money(totP, true)} · ${totP >= 0 ? '▲' : '▼'} <span class="num">${fmt(Math.abs(pc))}%</span></div></div>
+            </div>
+            <div class="inv-grid">
+              <div><span class="label">رأس المال</span><b>${money(i.cost)}</b></div>
+              <div><span class="label">ربح السعر</span><b class="${priceP >= 0 ? 'up' : 'down'}">${money(priceP, true)}</b></div>
+              <div class="dist"><span class="label">التوزيعات</span><b class="up">${money(dist, true)}</b></div>
+              <div><span class="label">آخر توزيع</span><b>${last ? fmtDate(last.date) : '—'}</b></div>
+            </div>
+            <div class="row-btns"><button class="btn sm primary" data-add-dist="${i.id}">+ أضف توزيع أرباح</button><button class="btn sm" data-inv="${i.id}">تحديث القيمة</button></div>
+          </div>`; }).join('') :
+          `<div class="empty">أضف أسهمك، صناديقك، حساباتك، أو أي استثمار وتابع ربحه وتوزيعاته.<button class="btn sm primary" id="addInv2">أضف أول استثمار</button></div>`}</div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h2>سجل التوزيعات</h2><span class="small muted">${allDist.length} توزيع</span></div>
+        <div class="list">${allDist.length ? allDist.map(x => `
+          <button class="item" data-dist="${x.inv.id}|${x.id}">
+            <span class="t">${esc(x.inv.name)}</span>
+            <span class="s">${fmtDate(x.date)} · ${fmtHijri(x.date)}${x.to ? ' · أُودع في ' + esc(x.to) : ''}${x.note ? ' · ' + esc(x.note) : ''}</span>
+            <span class="amt up">${money(x.amount, true)}</span></button>`).join('') :
+          `<div class="empty">لما تستلم أرباح موزّعة من أي استثمار، سجّلها من زر «أضف توزيع أرباح».</div>`}</div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h2>توزيع المحفظة</h2></div>
+        ${hBars(inv.filter(i => i.value > 0).map(i => ({name:i.name, value:i.value, vtext:`<span class="num">${T.invValue ? Math.round(i.value / T.invValue * 100) : 0}%</span>`, tip:`${i.name}: ${plain(i.value)}`}))) || '<div class="empty">—</div>'}
+      </div>
     </div>`;
   $('#addInv').onclick = () => editInv(null);
   if ($('#addInv2')) $('#addInv2').onclick = () => editInv(null);
   v.querySelectorAll('[data-inv]').forEach(b => b.onclick = () => editInv(b.dataset.inv));
+  v.querySelectorAll('[data-add-dist]').forEach(b => b.onclick = () => addDist(b.dataset.addDist));
+  v.querySelectorAll('[data-dist]').forEach(b => b.onclick = () => {
+    const [iid, did] = b.dataset.dist.split('|');
+    const i = core.investments.find(x => x.id === iid); if (!i) return;
+    const x = (i.dist || []).find(y => y.id === did); if (!x) return;
+    openSheet({
+      title:'توزيع أرباح', note:`${esc(i.name)}`,
+      fields:[moneyField('amount', 'المبلغ', x.amount), {id:'date', label:'التاريخ', type:'date', value:x.date}, {id:'note', label:'ملاحظة', type:'text', value:x.note}],
+      onSave:v2 => {
+        if (!v2.amount) return 'المبلغ لازم يكون أكبر من صفر.';
+        const tgt = x.toId && core.investments.find(y => y.id === x.toId);
+        if (tgt){ const diff = r2(v2.amount - x.amount); tgt.value = r2(tgt.value + diff); tgt.cost = r2(tgt.cost + diff); }
+        x.amount = v2.amount; if (/^\d{4}-\d{2}-\d{2}$/.test(v2.date)) x.date = v2.date; x.note = v2.note; save('core');
+      },
+      deleteLabel:'حذف التوزيع',
+      deleteConfirm:`سيُحذف التوزيع من سجل «${i.name}»${x.toId ? ' ويُخصم من الاستثمار اللي أُودع فيه' : ''}. متأكد؟`,
+      onDelete:() => {
+        const tgt = x.toId && core.investments.find(y => y.id === x.toId);
+        if (tgt){ tgt.value = r2(Math.max(0, tgt.value - x.amount)); tgt.cost = r2(Math.max(0, tgt.cost - x.amount)); tgt.khumsed = Math.min(tgt.khumsed || 0, tgt.value); }
+        i.dist = i.dist.filter(y => y !== x); save('core'); closeSheet(); render();
+      }
+    });
+  });
+}
+function addDist(id){
+  const i = core.investments.find(x => x.id === id); if (!i) return;
+  const targets = [['', 'لا — صرفتها أو ما أبغى أسجّلها'], ...core.investments.filter(x => x.id !== i.id).map(x => [x.id, `${x.name} (${plain(x.value)})`])];
+  const defTo = (core.investments.filter(x => x.type === 'bank' && x.id !== i.id).sort((a, b) => b.value - a.value)[0] || {}).id || '';
+  openSheet({
+    title:`توزيع أرباح: ${i.name}`,
+    note:'المبلغ ينضاف لربح هذا الاستثمار.',
+    fields:[
+      moneyField('amount', 'مبلغ التوزيع', ''),
+      {id:'date', label:'تاريخ الاستلام', type:'date', value:todayISO(), hint:`اليوم: ${fmtHijri(todayISO())}`},
+      {id:'to', label:'أودعتها في', type:'select', options:targets, value:defTo, hint:'تنضاف لرصيد هذا الحساب، وتدخل في حساب الخمس لأنها غير مخمّسة.'},
+      {id:'note', label:'ملاحظة', type:'text', placeholder:'مثلًا: توزيعات الربع الثالث'}
+    ],
+    onSave:v2 => {
+      if (!v2.amount) return 'اكتب مبلغ التوزيع.';
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(v2.date) ? v2.date : todayISO();
+      const tgt = core.investments.find(x => x.id === v2.to);
+      if (tgt){ tgt.value = r2(tgt.value + v2.amount); tgt.cost = r2(tgt.cost + v2.amount); }
+      (i.dist = i.dist || []).push({id:uid(), date, amount:v2.amount, to:tgt ? tgt.name : '', toId:tgt ? tgt.id : '', note:v2.note});
+      save('core');
+      toast(`أُضيف ${plain(v2.amount)} لأرباح «${i.name}»`);
+    }
+  });
 }
 function editInv(id){
   const i = id ? core.investments.find(x => x.id === id) : null;
@@ -1255,6 +1344,7 @@ function normalizeCore(c){
   delete o.assets;
   ['investments', 'debts'].forEach(k => { if (!Array.isArray(o[k])) o[k] = []; });
   if (!Array.isArray(o.khums.payments)) o.khums.payments = [];
+  o.investments.forEach(i => { if (!Array.isArray(i.dist)) i.dist = []; });
   o.debts.forEach(d => {
     if (!Array.isArray(d.payments)) d.payments = [];
     const paid = sum(d.payments, p => p.amount);
