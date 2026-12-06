@@ -222,6 +222,7 @@
   .formula{display:grid;gap:6px;font-size:14px}
   .formula div{display:flex;justify-content:space-between;gap:10px;padding-block:4px;border-bottom:1px dashed var(--line)}
   .formula div:last-child{border-bottom:0;font-weight:700}
+  .formula div > span:last-child{white-space:nowrap;flex:none}
   .note{font-size:12.5px;color:var(--ink-3);line-height:1.7}
   .table-wrap{overflow-x:auto}
   table{width:100%;border-collapse:collapse;font-size:13.5px}
@@ -1227,7 +1228,7 @@ function renderKhums(){
           <div><span>ناقص ديوني <a href="#debts" class="small" style="color:var(--accent)">(${openDebts.length} دين)</a></span><span class="down">− ${money(K.debts)}</span></div>
           <div style="font-weight:700"><span>صافي الربح</span><span>${money(K.net)}</span></div>
           <div><span>ناقص المبلغ المخمّس السنة الماضية <button class="btn sm ghost" id="editLast" style="padding:0 4px;color:var(--accent)">تعديل</button></span><span>− ${money(K.last)}</span></div>
-          <div><span>ناقص الأرباح التي لا تخمّس <span class="small muted">(من ضمن صافي الربح)</span></span><span>− ${money(K.exempt)}</span></div>
+          <div><span>ناقص الأرباح التي لا تخمّس <button class="btn sm ghost" id="editExempt" style="padding:0 4px;color:var(--accent)">${(core.khums.exempt || []).length ? 'تعديل' : 'أضف'}</button> <span class="small muted">(من ضمن صافي الربح)</span></span><span>− ${money(K.exempt)}</span></div>
           ${K.credit ? `<div><span>ناقص ما طهّرته الدفعات الجزئية</span><span>− ${money(K.credit)}</span></div>` : ''}
           <div style="font-weight:700"><span>الفائض الخاضع للخمس</span><span>${money(K.base)}</span></div>
           ${K.base === 0 && K.net > 0 ? `<div class="small muted" style="border-bottom:0;font-weight:400">صافي ربحك ما زاد عن المخمّس والأرباح التي لا تخمّس، فما عليك خمس حاليًا.</div>` : ''}
@@ -1236,7 +1237,7 @@ function renderKhums(){
       </div>
     </div>
     <div class="grid2">
-      <div class="panel">
+      <div class="panel" id="exemptPanel">
         <div class="panel-head"><h2>الأرباح التي لا تخمّس</h2><button class="btn sm primary" id="addExempt">+ أضف</button></div>
         <div class="list">${ex.length ? ex.map(x => `
           <div class="item"><span class="t">${esc(x.name)} · <b>${money(x.amount)}</b></span>
@@ -1269,6 +1270,16 @@ function renderKhums(){
     onSave:v2 => { core.khums.lastKhumsed = v2.last; core.khums.credit = 0; save('core'); }
   });
   $('#addExempt').onclick = () => editExempt(null);
+  $('#editExempt').onclick = () => {
+    const list = core.khums.exempt || [];
+    if (list.length === 0) return editExempt(null);
+    if (list.length === 1) return editExempt(list[0].id);
+    const panel = $('#exemptPanel');
+    panel.scrollIntoView({behavior:'smooth', block:'center'});
+    panel.style.outline = '2px solid var(--accent)';
+    setTimeout(() => panel.style.outline = '', 1600);
+    toast('اختر الربح اللي تبغى تعدّله');
+  };
   v.querySelectorAll('[data-ex]').forEach(b => b.onclick = () => editExempt(b.dataset.ex));
   v.querySelectorAll('[data-pay]').forEach(b => b.onclick = () => {
     const p = core.khums.payments.find(x => x.id === b.dataset.pay); if (!p) return;
