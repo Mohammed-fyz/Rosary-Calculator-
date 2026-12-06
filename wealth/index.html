@@ -406,7 +406,7 @@ let tab = 'overview';
 
 function emptyCore(){
   return {v:1, demo:false, currency:'ر.س', khumsHMonth:1, khumsHDay:1, investments:[], debts:[],
-          khums:{credit:0, payments:[], lastSettled:null}};
+          khums:{credit:0, lastKhumsed:0, exempt:[], payments:[], lastSettled:null}};
 }
 function monthDoc(mk){ return months[mk] || (months[mk] = {budget:0, items:[]}); }
 
@@ -415,6 +415,8 @@ function demoData(){
   c.demo = true;
   const t = new Date();
   const th = hijri(todayISO()) || {m:1};
+  c.khums.lastKhumsed = 40000;
+  c.khums.exempt = [{id:uid(), name:'إرث من الوالد', amount:3000, date:`${shiftMonth(monthKeyOf(todayISO()), -2)}-10`, note:''}];
   c.khumsHMonth = ((th.m + 2) % 12) + 1; c.khumsHDay = 1;
   c.investments = [
     {id:uid(), name:'الحساب الجاري — الراجحي', type:'bank', cost:18400, value:18400, khumsed:12000, note:''},
@@ -555,15 +557,17 @@ function totals(){
   const debts = sum(core.debts, d => d.amount);
   return {invValue, invCost, invDist, invPL: invValue - invCost + invDist, debts, net: invValue - debts};
 }
+// صافي الربح = الاستثمارات − ديوني
+// الفائض = صافي الربح − المخمّس السنة الماضية − الأرباح التي لا تخمّس − ما طهّرته الدفعات الجزئية
 function khumsCalc(){
-  const rows = [];
-  core.investments.forEach(i => rows.push({id:i.id, kind:INV_TYPES[i.type] || 'استثمار', name:i.name, value:+i.value||0, khumsed:Math.min(+i.khumsed||0, +i.value||0)}));
-  rows.forEach(r => r.un = Math.max(0, r.value - r.khumsed));
-  const gross = sum(rows, r => r.un);
-  const debtsDed = sum(core.debts.filter(d => d.amount > 0), d => d.amount);
+  const inv = sum(core.investments, i => i.value);
+  const debts = sum(core.debts.filter(d => d.amount > 0), d => d.amount);
+  const net = inv - debts;
+  const last = +core.khums.lastKhumsed || 0;
+  const exempt = sum(core.khums.exempt || [], x => x.amount);
   const credit = +core.khums.credit || 0;
-  const base = Math.max(0, gross - debtsDed - credit);
-  return {rows, gross, debtsDed, credit, base, due: r2(base * KHUMS_RATE)};
+  const base = Math.max(0, net - last - exempt - credit);
+  return {inv, debts, net, last, exempt, credit, base, due: r2(base * KHUMS_RATE)};
 }
 function khumsYear(){
   const today = todayISO();
@@ -1098,11 +1102,10 @@ function renderInvest(){
         <div class="panel-head"><h2>استثماراتي</h2><button class="btn sm primary" id="addInv">+ أضف استثمار</button></div>
         <div>${inv.length ? inv.map(i => {
           const priceP = i.value - i.cost, dist = distTotal(i), totP = priceP + dist, pc = i.cost ? totP / i.cost * 100 : 0;
-          const un = Math.max(0, i.value - Math.min(i.khumsed || 0, i.value));
           const last = (i.dist || []).slice().sort((a, b) => b.date.localeCompare(a.date))[0];
           return `<div class="inv">
             <div class="inv-top">
-              <div><div class="t">${esc(i.name)}</div><div class="small muted">${esc(INV_TYPES[i.type] || 'أخرى')} · ${un ? `يخضع للخمس: <span style="color:var(--brass)">${money(un)}</span>` : 'مخمّس'}</div></div>
+              <div><div class="t">${esc(i.name)}</div><div class="small muted">${esc(INV_TYPES[i.type] || 'أخرى')}</div></div>
               <div class="val">${money(i.value)}<div class="small ${totP >= 0 ? 'up' : 'down'}" style="font-family:var(--font-body);font-weight:600">${money(totP, true)} · ${totP >= 0 ? '▲' : '▼'} <span class="num">${fmt(Math.abs(pc))}%</span></div></div>
             </div>
             <div class="inv-grid">
@@ -1189,11 +1192,9 @@ function editInv(id){
       {id:'type', label:'النوع', type:'select', options:Object.entries(INV_TYPES), value:i?.type || 'stocks'},
       moneyField('cost', 'رأس المال (المبلغ اللي دفعته)', i ? i.cost : ''),
       moneyField('value', 'القيمة السوقية الحالية', i ? i.value : ''),
-      {...moneyField('khumsed', 'منه مبلغ مخمّس', i ? i.khumsed : 0, 'غالبًا رأس المال إذا كان من مال مخمّس. الأرباح فوقه تدخل في الخمس.'), optional:true},
       {id:'note', label:'ملاحظة', type:'text', value:i?.note}
     ],
     onSave:v2 => {
-      if (v2.khumsed > v2.value) v2.khumsed = v2.value;
       if (i) Object.assign(i, v2); else core.investments.push({id:uid(), ...v2});
       save('core');
     },
@@ -1205,7 +1206,8 @@ function editInv(id){
 function renderKhums(){
   const K = khumsCalc(), Y = khumsYear(), v = $('#view-khums');
   const paidYear = sum(core.khums.payments.filter(p => p.date >= Y.prev), p => p.amount);
-  const rows = K.rows.filter(r => r.value > 0);
+  const ex = (core.khums.exempt || []).slice().sort((a, b) => b.date.localeCompare(a.date));
+  const openDebts = core.debts.filter(d => d.amount > 0);
   v.innerHTML = `
     <div class="grid2">
       <div class="khums-hero">
@@ -1221,24 +1223,27 @@ function renderKhums(){
       <div class="panel">
         <div class="panel-head"><h2>طريقة الحساب</h2></div>
         <div class="formula">
-          <div><span>الاستثمارات غير المخمّسة</span><span>${money(K.gross)}</span></div>
-          <div><span>ناقص ديوني <a href="#debts" class="small" style="color:var(--accent)">(${core.debts.filter(d => d.amount > 0).length} دين)</a></span><span class="down">− ${money(K.debtsDed)}</span></div>
-          ${core.debts.filter(d => d.amount > 0).map(d => `<div class="small muted" style="border-bottom:0;padding-block:0 2px;font-weight:400"><span>· ${esc(d.name)}</span><span>${money(d.amount)}</span></div>`).join('')}
+          <div><span>الاستثمارات <a href="#invest" class="small" style="color:var(--accent)">(${core.investments.length})</a></span><span>${money(K.inv)}</span></div>
+          <div><span>ناقص ديوني <a href="#debts" class="small" style="color:var(--accent)">(${openDebts.length} دين)</a></span><span class="down">− ${money(K.debts)}</span></div>
+          <div style="font-weight:700"><span>صافي الربح</span><span>${money(K.net)}</span></div>
+          <div><span>ناقص المبلغ المخمّس السنة الماضية <button class="btn sm ghost" id="editLast" style="padding:0 4px;color:var(--accent)">تعديل</button></span><span>− ${money(K.last)}</span></div>
+          <div><span>ناقص الأرباح التي لا تخمّس <span class="small muted">(من ضمن صافي الربح)</span></span><span>− ${money(K.exempt)}</span></div>
           ${K.credit ? `<div><span>ناقص ما طهّرته الدفعات الجزئية</span><span>− ${money(K.credit)}</span></div>` : ''}
-          <div><span>الفائض الخاضع للخمس</span><span>${money(K.base)}</span></div>
-          ${K.debtsDed > 0 && K.base === 0 && K.gross > 0 ? `<div class="small muted" style="border-bottom:0;font-weight:400">ديونك أكثر من استثماراتك غير المخمّسة، فما عليك خمس حاليًا.</div>` : ''}
+          <div style="font-weight:700"><span>الفائض الخاضع للخمس</span><span>${money(K.base)}</span></div>
+          ${K.base === 0 && K.net > 0 ? `<div class="small muted" style="border-bottom:0;font-weight:400">صافي ربحك ما زاد عن المخمّس والأرباح التي لا تخمّس، فما عليك خمس حاليًا.</div>` : ''}
           <div><span>الخمس (٢٠٪)</span><span style="color:var(--brass)">${money(K.due)}</span></div>
         </div>
       </div>
     </div>
     <div class="grid2">
       <div class="panel">
-        <div class="panel-head"><h2>الاستثمارات الخاضعة للخمس</h2><button class="btn sm" id="markAll">اعتبر كل استثماراتي الحالية مخمّسة</button></div>
-        ${rows.length ? `<div class="table-wrap"><table>
-          <thead><tr><th>الاستثمار</th><th class="n">القيمة</th><th class="n">مخمّس</th><th class="n">يخضع للخمس</th></tr></thead>
-          <tbody>${rows.map(r => `<tr data-kinv="${r.id}" style="cursor:pointer"><td>${esc(r.name)} <span class="muted small">· ${esc(r.kind)}</span></td><td class="n">${money(r.value)}</td><td class="n muted">${money(r.khumsed)}</td><td class="n"><b>${money(r.un)}</b></td></tr>`).join('')}</tbody>
-        </table></div>` : `<div class="empty">أضف استثماراتك أولًا من قسم «الاستثمارات».</div>`}
-        <p class="note" style="margin:10px 0 0">اضغط على أي استثمار لتعديل قيمته أو المبلغ المخمّس منه.</p>
+        <div class="panel-head"><h2>الأرباح التي لا تخمّس</h2><button class="btn sm primary" id="addExempt">+ أضف</button></div>
+        <div class="list">${ex.length ? ex.map(x => `
+          <button class="item" data-ex="${x.id}"><span class="t">${esc(x.name)}</span>
+            <span class="s">${fmtHijri(x.date)}${x.note ? ' · ' + esc(x.note) : ''}</span>
+            <span class="amt">${money(x.amount)}</span></button>`).join('') :
+          `<div class="empty">أرباح دخلت ضمن صافي ربحك لكن ما يجب فيها الخمس حسب رأي مرجعك، مثل الإرث أو المهر.</div>`}</div>
+        <p class="note" style="margin:10px 0 0">هذه المبالغ تنخصم من صافي الربح. بعد ما تدفع الخمس كامل تدخل في المبلغ المخمّس وتنمسح من القائمة.</p>
       </div>
       <div class="panel">
         <div class="panel-head"><h2>سجل الدفعات</h2><span class="small muted">السنة الحالية: ${money(paidYear)}</span></div>
@@ -1248,7 +1253,7 @@ function renderKhums(){
             <span class="amt" style="color:var(--brass)">${money(p.amount)}</span></button>`).join('') : `<div class="empty">ما سجّلت أي دفعة خمس بعد.</div>`}</div>
       </div>
     </div>
-    <p class="note">الحساب هنا تقريبي ومبني على القاعدة العامة: خمس الفائض من أرباح السنة بعد المؤونة عند رأس السنة الخمسية. تفاصيل مثل الذهب المستعمل، والبيت، ورأس مال التجارة، والهدايا، تختلف بين المراجع — راجع رسالة مرجعك أو وكيله.</p>`;
+    <p class="note">الحساب تقريبي ومبني على القاعدة العامة: خمس الفائض من أرباح السنة عند رأس السنة الخمسية. ما يدخل في المؤونة وما لا يخمّس يختلف بين المراجع، فراجع رسالة مرجعك أو وكيله.</p>`;
 
   $('#khumsDate').onclick = () => openSheet({
     title:'رأس السنة الخمسية', note:'التاريخ الهجري اللي تحاسب فيه نفسك كل سنة. يُحسب حسب تقويم أم القرى، وقد يختلف يومًا عن رؤية الهلال.',
@@ -1257,23 +1262,46 @@ function renderKhums(){
     onSave:v2 => { core.khumsHMonth = +v2.m; core.khumsHDay = +v2.d; save('core'); }
   });
   $('#payKhums').onclick = () => payKhums();
-  v.querySelectorAll('[data-kinv]').forEach(tr => tr.onclick = () => editInv(tr.dataset.kinv));
-  $('#markAll').onclick = () => confirmSheet('سيتم اعتبار القيمة الحالية لكل استثماراتك مخمّسة بالكامل، ويصير الخمس المستحق صفرًا. استخدمها إذا كنت دفعت الخمس خارج التطبيق.', 'نعم، اعتمد', () => {
-    core.investments.forEach(i => i.khumsed = i.value);
-    core.khums.credit = 0; core.khums.lastSettled = todayISO(); save('core');
+  $('#editLast').onclick = () => openSheet({
+    title:'المبلغ المخمّس السنة الماضية',
+    note:`صافي الربح اللي دفعت خمسه في رأس السنة الماضية. صافي ربحك الحالي: ${money(K.net)}`,
+    fields:[{...moneyField('last', 'المبلغ المخمّس', K.last), optional:true}],
+    onSave:v2 => { core.khums.lastKhumsed = v2.last; core.khums.credit = 0; save('core'); }
   });
+  $('#addExempt').onclick = () => editExempt(null);
+  v.querySelectorAll('[data-ex]').forEach(b => b.onclick = () => editExempt(b.dataset.ex));
   v.querySelectorAll('[data-pay]').forEach(b => b.onclick = () => {
     const p = core.khums.payments.find(x => x.id === b.dataset.pay); if (!p) return;
-    openSheet({title:'دفعة خمس', note:`${fmtHijri(p.date)} — ${money(p.amount)}<br>حذف الدفعة يمسحها من السجل فقط، ولا يرجّع أرصدة البنود.`,
+    openSheet({title:'دفعة خمس', note:`${fmtHijri(p.date)} — ${money(p.amount)}<br>حذف الدفعة يمسحها من السجل فقط، ولا يرجّع الحسابات.`,
       fields:[{id:'note', label:'ملاحظة', type:'text', value:p.note}], onSave:v2 => { p.note = v2.note; save('core'); },
       onDelete:() => { core.khums.payments = core.khums.payments.filter(x => x !== p); save('core'); closeSheet(); render(); }});
+  });
+}
+function editExempt(id){
+  const list = core.khums.exempt = core.khums.exempt || [];
+  const x = id ? list.find(y => y.id === id) : null;
+  openSheet({
+    title: x ? 'تعديل ربح لا يخمّس' : 'إضافة ربح لا يخمّس',
+    fields:[
+      {id:'name', label:'الوصف', type:'text', value:x?.name, placeholder:'مثلًا: إرث، مهر', required:true},
+      moneyField('amount', 'المبلغ', x ? x.amount : ''),
+      {id:'date', label:'التاريخ (هجري)', type:'hdate', value:x ? x.date : todayISO()},
+      {id:'note', label:'ملاحظة', type:'text', value:x?.note}
+    ],
+    onSave:v2 => {
+      if (!v2.amount) return 'اكتب المبلغ.';
+      const rec = {name:v2.name, amount:v2.amount, date:v2.date || todayISO(), note:v2.note};
+      if (x) Object.assign(x, rec); else list.push({id:uid(), ...rec});
+      save('core');
+    },
+    onDelete: x ? () => { core.khums.exempt = list.filter(y => y !== x); save('core'); closeSheet(); render(); } : null
   });
 }
 function payKhums(){
   const K = khumsCalc();
   openSheet({
     title:'سجّل دفع الخمس',
-    note:`المستحق حاليًا: <b>${money(K.due)}</b>. إذا دفعت المبلغ كامل، تُعتبر كل استثماراتك الحالية مخمّسة.`,
+    note:`المستحق حاليًا: <b>${money(K.due)}</b>. إذا دفعت المبلغ كامل، يصير صافي ربحك بعد الدفع هو «المبلغ المخمّس» للسنة الجاية.`,
     fields:[moneyField('amount', 'المبلغ المدفوع', K.due), {id:'date', label:'تاريخ الدفع (هجري)', type:'hdate', value:todayISO()},
             {id:'from', label:'دفعته من', type:'select', options:sourceOptions('من خارج الاستثمارات'), value:defaultSource(), hint:'يُخصم المبلغ من قيمة هذا الاستثمار تلقائيًا.'},
             {id:'note', label:'ملاحظة', type:'text', placeholder:'مثلًا: لمكتب المرجع'}],
@@ -1286,7 +1314,8 @@ function payKhums(){
       if (src) withdraw(src, P);
       const full = P >= K.due - 0.01;
       if (full){
-        core.investments.forEach(i => i.khumsed = i.value);
+        core.khums.lastKhumsed = r2(Math.max(0, khumsCalc().net));
+        core.khums.exempt = [];
         core.khums.credit = 0; core.khums.lastSettled = v2.date || todayISO();
       } else {
         const after = khumsCalc().base;
@@ -1294,7 +1323,7 @@ function payKhums(){
       }
       core.khums.payments.push({id:uid(), date:v2.date || todayISO(), amount:P, from:src ? src.name : '', note:v2.note, full});
       save('core');
-      toast(full ? 'تم — استثماراتك الحالية صارت مخمّسة' : 'سُجّلت الدفعة الجزئية');
+      toast(full ? `تم — المبلغ المخمّس صار ${plain(core.khums.lastKhumsed)}` : 'سُجّلت الدفعة الجزئية');
     }
   });
 }
@@ -1373,6 +1402,9 @@ function normalizeCore(c){
   delete o.assets;
   ['investments', 'debts'].forEach(k => { if (!Array.isArray(o[k])) o[k] = []; });
   if (!Array.isArray(o.khums.payments)) o.khums.payments = [];
+  if (!Array.isArray(o.khums.exempt)) o.khums.exempt = [];
+  // البيانات القديمة: المخمّس كان مسجّل لكل استثمار على حدة
+  if ((c.khums || {}).lastKhumsed == null) o.khums.lastKhumsed = r2(sum(o.investments, i => Math.min(+i.khumsed || 0, +i.value || 0)));
   o.investments.forEach(i => { if (!Array.isArray(i.dist)) i.dist = []; });
   o.debts.forEach(d => {
     if (!Array.isArray(d.payments)) d.payments = [];
