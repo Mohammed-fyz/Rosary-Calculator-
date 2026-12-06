@@ -106,7 +106,7 @@
   .hero-num .label{color:var(--hero-ink-2)}
   .hero-num .big{font-family:var(--font-display);font-weight:700;font-size:clamp(30px,7vw,44px);line-height:1.1}
   .hero-num .big small{font-size:15px;font-weight:500;color:var(--hero-ink-2);margin-inline-start:6px}
-  .hero-parts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;border-top:1px solid rgba(255,255,255,.12);padding-top:12px}
+  .hero-parts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;border-top:1px solid rgba(255,255,255,.12);padding-top:12px}
   .hero-parts div{min-width:0}
   .hero-parts b{display:block;font-size:15px;font-weight:600;overflow-wrap:anywhere}
 
@@ -280,7 +280,7 @@
   <div class="wrap">
     <a href="#overview" data-tab="overview">الملخّص</a>
     <a href="#expenses" data-tab="expenses">المصروفات</a>
-    <a href="#debts" data-tab="debts">الديون والتسديد</a>
+    <a href="#debts" data-tab="debts">الديون</a>
     <a href="#invest" data-tab="invest">الاستثمارات</a>
     <a href="#khums" data-tab="khums">الخمس</a>
   </div>
@@ -406,7 +406,7 @@ let viewMonth = monthKeyOf(todayISO());
 let tab = 'overview';
 
 function emptyCore(){
-  return {v:1, demo:false, currency:'ر.س', khumsHMonth:1, khumsHDay:1, investments:[], debts:[],
+  return {v:1, demo:false, currency:'ر.س', khumsHMonth:1, khumsHDay:1, investments:[], receivables:[], debts:[],
           khums:{credit:0, lastKhumsed:0, exempt:[], payments:[], lastSettled:null}};
 }
 function monthDoc(mk){ return months[mk] || (months[mk] = {budget:0, items:[]}); }
@@ -417,6 +417,8 @@ function demoData(){
   const t = new Date();
   const th = hijri(todayISO()) || {m:1};
   c.khums.lastKhumsed = 40000;
+  c.receivables = [{id:uid(), name:'سلفة لصديقي أحمد', original:5000, amount:3000, dueDate:'', khums:true, note:'',
+    payments:[{id:uid(), date:`${shiftMonth(monthKeyOf(todayISO()), -1)}-15`, amount:2000, to:'', toId:'', note:''}]}];
   c.khums.exempt = [{id:uid(), name:'إرث من الوالد', amount:3000, date:`${shiftMonth(monthKeyOf(todayISO()), -2)}-10`, note:''}];
   c.khumsHMonth = ((th.m + 2) % 12) + 1; c.khumsHDay = 1;
   c.investments = [
@@ -556,19 +558,21 @@ function totals(){
   const invCost = sum(core.investments, i => i.cost);
   const invDist = sum(core.investments, i => distTotal(i));
   const debts = sum(core.debts, d => d.amount);
-  return {invValue, invCost, invDist, invPL: invValue - invCost + invDist, debts, net: invValue - debts};
+  const recv = sum(core.receivables || [], r => r.amount);
+  return {invValue, invCost, invDist, invPL: invValue - invCost + invDist, debts, recv, net: invValue + recv - debts};
 }
-// صافي الربح = الاستثمارات − ديوني
+// صافي الربح = الاستثمارات + ديون لي (المحدّدة للخمس) − ديوني
 // الفائض = صافي الربح − المخمّس السنة الماضية − الأرباح التي لا تخمّس − ما طهّرته الدفعات الجزئية
 function khumsCalc(){
   const inv = sum(core.investments, i => i.value);
   const debts = sum(core.debts.filter(d => d.amount > 0), d => d.amount);
-  const net = inv - debts;
+  const recv = sum((core.receivables || []).filter(r => r.amount > 0 && r.khums !== false), r => r.amount);
+  const net = inv + recv - debts;
   const last = +core.khums.lastKhumsed || 0;
   const exempt = sum(core.khums.exempt || [], x => x.amount);
   const credit = +core.khums.credit || 0;
   const base = Math.max(0, net - last - exempt - credit);
-  return {inv, debts, net, last, exempt, credit, base, due: r2(base * KHUMS_RATE)};
+  return {inv, recv, debts, net, last, exempt, credit, base, due: r2(base * KHUMS_RATE)};
 }
 function khumsYear(){
   const today = todayISO();
@@ -778,7 +782,8 @@ function renderOverview(){
       <div class="big"><span class="num">${fmt(T.net)}</span><small>${esc(core.currency)}</small></div></div>
       <div class="hero-parts">
         <div><span class="label">الاستثمارات</span><b>${money(T.invValue)}</b></div>
-        <div><span class="label">الديون</span><b>${money(T.debts)}</b></div>
+        <div><span class="label">ديون لي</span><b>${money(T.recv)}</b></div>
+        <div><span class="label">ديوني</span><b>${money(T.debts)}</b></div>
       </div>
     </div>
     <div class="tiles">
@@ -1079,6 +1084,124 @@ function renderDebts(){
       }
     });
   });
+  renderReceivables(v);
+}
+
+/* ---- ديون لي عند الناس ---- */
+function renderReceivables(v){
+  const list = (core.receivables || []).slice().sort((a, b) => (a.amount <= 0) - (b.amount <= 0) || b.amount - a.amount);
+  const log = [];
+  (core.receivables || []).forEach(r => (r.payments || []).forEach(p => log.push({...p, r})));
+  log.sort((a, b) => b.date.localeCompare(a.date));
+  const remaining = sum(core.receivables || [], r => r.amount);
+  const got = sum(log, p => p.amount);
+  const wrap = document.createElement('div');
+  wrap.style.display = 'contents';
+  wrap.innerHTML = `
+    <h2 style="font-family:var(--font-display);font-size:18px;margin:12px 0 0">ديون لي عند الناس</h2>
+    <div class="stats">
+      <div class="stat"><span class="label">باقي لي عند الناس</span><b class="${remaining ? 'up' : ''}">${money(remaining)}</b></div>
+      <div class="stat"><span class="label">استلمت حتى الآن</span><b>${money(got)}</b></div>
+    </div>
+    <div class="grid2">
+      <div class="panel">
+        <div class="panel-head"><h2>ديون لي</h2><button class="btn sm primary" id="addRecv">+ أضف دين لي</button></div>
+        <div>${list.length ? list.map(r => {
+          const orig = r.original || r.amount, paid = Math.max(0, orig - r.amount), pc = orig ? paid / orig * 100 : 0, done = r.amount <= 0;
+          return `<div class="debt${done ? ' done' : ''}">
+            <div class="debt-top">
+              <div><div class="t">${esc(r.name)}</div>
+                <div class="small muted">${done ? '<span class="chip good">✓ استلمته كامل</span>' : (r.dueDate ? `موعد السداد ${fmtDate(r.dueDate)}` : 'بدون موعد')}${r.khums === false ? ' · لا يدخل في الخمس' : ''}</div></div>
+              <div class="amt ${done ? '' : 'up'}">${money(r.amount)}<div class="small muted" style="font-weight:500">باقي</div></div>
+            </div>
+            <div class="meter"><div style="width:${pc}%"></div></div>
+            <div class="debt-meta"><span>استلمت ${money(paid)} من ${money(orig)} (<span class="num">${Math.round(pc)}%</span>)</span></div>
+            <div class="row-btns">${done ? '' : `<button class="btn sm primary" data-recv-get="${r.id}">استلمت دفعة</button>`}<button class="btn sm" data-recv-edit="${r.id}">تعديل</button></div>
+          </div>`; }).join('') :
+          `<div class="empty">إذا أحد مستلف منك أو عليه لك مبلغ، سجّله هنا وتابع كم رجّع.</div>`}</div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h2>سجل الاستلام</h2><span class="small muted">${log.length} دفعة</span></div>
+        <div class="list">${log.length ? log.map(p => `
+          <button class="item" data-recv-pay="${p.r.id}|${p.id}">
+            <span class="t">${esc(p.r.name)}</span>
+            <span class="s">${fmtDate(p.date)}${p.to ? ' · أُودع في ' + esc(p.to) : ''}${p.note ? ' · ' + esc(p.note) : ''}</span>
+            <span class="amt up">${money(p.amount)}</span></button>`).join('') :
+          `<div class="empty">لما يرجّع لك أحد مبلغ يظهر هنا.</div>`}</div>
+      </div>
+    </div>`;
+  v.appendChild(wrap);
+  $('#addRecv').onclick = () => editRecv(null);
+  v.querySelectorAll('[data-recv-edit]').forEach(b => b.onclick = () => editRecv(b.dataset.recvEdit));
+  v.querySelectorAll('[data-recv-get]').forEach(b => b.onclick = () => getRecv(b.dataset.recvGet));
+  v.querySelectorAll('[data-recv-pay]').forEach(b => b.onclick = () => {
+    const [rid, pid] = b.dataset.recvPay.split('|');
+    const r = core.receivables.find(x => x.id === rid); if (!r) return;
+    const p = (r.payments || []).find(x => x.id === pid); if (!p) return;
+    openSheet({
+      title:'دفعة مستلمة', note:`${esc(r.name)} — ${money(p.amount)} بتاريخ ${fmtDate(p.date)}<br>حذفها يرجّع المبلغ للباقي${p.toId ? ' ويخصمه من الاستثمار اللي أُودع فيه' : ''}.`,
+      fields:[{id:'note', label:'ملاحظة', type:'text', value:p.note}],
+      onSave:v2 => { p.note = v2.note; save('core'); },
+      deleteLabel:'حذف الدفعة',
+      onDelete:() => {
+        const tgt = p.toId && core.investments.find(x => x.id === p.toId);
+        if (tgt){ tgt.value = r2(Math.max(0, tgt.value - p.amount)); tgt.cost = r2(Math.max(0, tgt.cost - p.amount)); }
+        r.payments = r.payments.filter(x => x !== p);
+        r.amount = r2(r.amount + p.amount);
+        save('core'); closeSheet(); render();
+      }
+    });
+  });
+}
+function editRecv(id){
+  const list = core.receivables = core.receivables || [];
+  const r = id ? list.find(x => x.id === id) : null;
+  openSheet({
+    title: r ? 'تعديل دين لي' : 'إضافة دين لي',
+    fields:[
+      {id:'name', label:'عند مين؟', type:'text', value:r?.name, placeholder:'مثلًا: سلفة لأبو فهد', required:true},
+      {...moneyField('original', 'المبلغ الأصلي', r ? r.original : '', 'اتركه فاضي إذا كان نفس الباقي.'), optional:true},
+      moneyField('amount', 'المبلغ الباقي', r ? r.amount : ''),
+      {id:'dueDate', label:'موعد السداد (اختياري)', type:'date', value:r?.dueDate || ''},
+      {id:'khums', type:'check', label:'يدخل في حساب الخمس', value:r ? r.khums !== false : true, hint:'بعض المراجع ما يوجبون الخمس في الدين إلا بعد ما تستلمه. راجع مرجعك.'},
+      {id:'note', label:'ملاحظة', type:'text', value:r?.note}
+    ],
+    onSave:v2 => {
+      const paid = r ? sum(r.payments || [], p => p.amount) : 0;
+      if (!v2.original || v2.original < v2.amount + paid) v2.original = r2(v2.amount + paid);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(v2.dueDate)) v2.dueDate = '';
+      if (r) Object.assign(r, v2); else list.push({id:uid(), payments:[], ...v2});
+      save('core');
+    },
+    onDelete: r ? () => { core.receivables = list.filter(x => x !== r); save('core'); closeSheet(); render(); } : null,
+    deleteConfirm:'حذف الدين يمسحه مع سجل استلامه. متأكد؟'
+  });
+}
+function getRecv(id){
+  const r = (core.receivables || []).find(x => x.id === id); if (!r) return;
+  const targets = [['', 'لا — صرفته أو ما أبغى أسجّله'], ...core.investments.map(x => [x.id, `${x.name} (${plain(x.value)})`])];
+  openSheet({
+    title:`استلام من: ${r.name}`,
+    note:`الباقي: <b>${money(r.amount)}</b>`,
+    fields:[
+      moneyField('amount', 'المبلغ المستلم', r.amount),
+      {id:'date', label:'التاريخ', type:'date', value:todayISO()},
+      {id:'to', label:'أودعته في', type:'select', options:targets, value:defaultSource(), hint:'ينضاف لرصيد هذا الاستثمار.'},
+      {id:'note', label:'ملاحظة', type:'text'}
+    ],
+    onSave:v2 => {
+      const P = v2.amount;
+      if (!P) return 'اكتب المبلغ المستلم.';
+      if (P > r.amount + 0.001) return `المبلغ أكبر من الباقي (${plain(r.amount)}).`;
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(v2.date) ? v2.date : todayISO();
+      const tgt = core.investments.find(x => x.id === v2.to);
+      if (tgt){ tgt.value = r2(tgt.value + P); tgt.cost = r2(tgt.cost + P); }
+      r.amount = r2(r.amount - P);
+      (r.payments = r.payments || []).push({id:uid(), date, amount:P, to:tgt ? tgt.name : '', toId:tgt ? tgt.id : '', note:v2.note});
+      save('core');
+      toast(r.amount <= 0 ? `استلمت كامل المبلغ من «${r.name}»` : `تم — باقي ${plain(r.amount)}`);
+    }
+  });
 }
 
 /* ================= الاستثمارات ================= */
@@ -1225,6 +1348,7 @@ function renderKhums(){
         <div class="panel-head"><h2>طريقة الحساب</h2></div>
         <div class="formula">
           <div><span>الاستثمارات <a href="#invest" class="small" style="color:var(--accent)">(${core.investments.length})</a></span><span>${money(K.inv)}</span></div>
+          <div><span>زائد ديون لي عند الناس <a href="#debts" class="small" style="color:var(--accent)">(${(core.receivables || []).filter(r => r.amount > 0 && r.khums !== false).length})</a></span><span class="up">+ ${money(K.recv)}</span></div>
           <div><span>ناقص ديوني <a href="#debts" class="small" style="color:var(--accent)">(${openDebts.length} دين)</a></span><span class="down">− ${money(K.debts)}</span></div>
           <div style="font-weight:700"><span>صافي الربح</span><span>${money(K.net)}</span></div>
           <div><span>ناقص المبلغ المخمّس السنة الماضية <button class="btn sm ghost" id="editLast" style="padding:0 4px;color:var(--accent)">تعديل</button></span><span>− ${money(K.last)}</span></div>
@@ -1417,6 +1541,8 @@ function normalizeCore(c){
   // البيانات القديمة: المخمّس كان مسجّل لكل استثمار على حدة
   if ((c.khums || {}).lastKhumsed == null) o.khums.lastKhumsed = r2(sum(o.investments, i => Math.min(+i.khumsed || 0, +i.value || 0)));
   o.investments.forEach(i => { if (!Array.isArray(i.dist)) i.dist = []; });
+  if (!Array.isArray(o.receivables)) o.receivables = [];
+  o.receivables.forEach(r => { if (!Array.isArray(r.payments)) r.payments = []; });
   o.debts.forEach(d => {
     if (!Array.isArray(d.payments)) d.payments = [];
     const paid = sum(d.payments, p => p.amount);
