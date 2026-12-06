@@ -285,6 +285,7 @@
 
 /* ================= ثوابت ================= */
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
+const HMONTHS = ['محرم','صفر','ربيع الأول','ربيع الآخر','جمادى الأولى','جمادى الآخرة','رجب','شعبان','رمضان','شوال','ذو القعدة','ذو الحجة'];
 const CATS = [
   ['food','مطاعم وقهوة'],['grocery','بقالة ومقاضي'],['transport','مواصلات ووقود'],['bills','فواتير واشتراكات'],
   ['home','سكن وإيجار'],['health','صحة'],['shopping','ملابس وتسوق'],['fun','ترفيه وسفر'],
@@ -328,6 +329,34 @@ function money(n, signed){
   return `<span class="num">${s}${fmt(n)}</span> ${esc(core.currency)}`;
 }
 function plain(n){ return `${fmt(n)} ${core.currency}`; }
+/* ---- التقويم الهجري (أم القرى) ---- */
+const HFMT = (() => { try { return new Intl.DateTimeFormat('en-u-ca-islamic-umalqura', {day:'numeric', month:'numeric', year:'numeric', timeZone:'UTC'}); } catch(e){ return null; } })();
+const hCache = new Map();
+function isoToUTC(iso){ const [y,m,d] = iso.split('-').map(Number); return new Date(Date.UTC(y, m-1, d)); }
+function utcToISO(dt){ return `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth()+1)}-${pad(dt.getUTCDate())}`; }
+function hijri(iso){
+  if (hCache.has(iso)) return hCache.get(iso);
+  let r = null;
+  if (HFMT){
+    const parts = HFMT.formatToParts(isoToUTC(iso));
+    const g = t => parseInt((parts.find(x => x.type === t) || {}).value, 10);
+    r = {y:g('year'), m:g('month'), d:g('day')};
+  }
+  hCache.set(iso, r);
+  return r;
+}
+function fmtHijri(iso){ const h = hijri(iso); return h ? `${h.d} ${HMONTHS[h.m-1]} ${h.y}هـ` : fmtDate(iso); }
+function addDays(iso, n){ const dt = isoToUTC(iso); dt.setUTCDate(dt.getUTCDate() + n); return utcToISO(dt); }
+// أول يوم (للأمام أو للخلف من start) يوافق اليوم والشهر الهجري المطلوب؛ إذا كان الشهر ٢٩ يومًا واليوم المطلوب ٣٠ يُؤخذ آخر الشهر
+function findHijri(start, hm, hd, dir){
+  for (let i = 0; i < 400; i++){
+    const iso = addDays(start, dir * i), h = hijri(iso);
+    if (!h || h.m !== hm) continue;
+    if (h.d === hd) return iso;
+    if (h.d < hd && hijri(addDays(iso, 1)).m !== hm) return iso;
+  }
+  return null;
+}
 function sum(arr, f){ return arr.reduce((a, x) => a + (+f(x) || 0), 0); }
 
 /* ================= الحالة ================= */
@@ -337,7 +366,7 @@ let viewMonth = monthKeyOf(todayISO());
 let tab = 'overview';
 
 function emptyCore(){
-  return {v:1, demo:false, currency:'ر.س', khumsMonth:1, khumsDay:1, assets:[], investments:[], debts:[],
+  return {v:1, demo:false, currency:'ر.س', khumsHMonth:1, khumsHDay:1, assets:[], investments:[], debts:[],
           khums:{credit:0, payments:[], lastSettled:null}};
 }
 function monthDoc(mk){ return months[mk] || (months[mk] = {budget:0, items:[]}); }
@@ -346,7 +375,8 @@ function demoData(){
   const c = emptyCore();
   c.demo = true;
   const t = new Date();
-  c.khumsMonth = ((t.getMonth() + 3) % 12) + 1; c.khumsDay = 1;
+  const th = hijri(todayISO()) || {m:1};
+  c.khumsHMonth = ((th.m + 2) % 12) + 1; c.khumsHDay = 1;
   c.assets = [
     {id:uid(), name:'الحساب الجاري — الراجحي', type:'bank', value:18400, khumsed:12000, note:''},
     {id:uid(), name:'حساب التوفير', type:'bank', value:35000, khumsed:35000, note:''},
@@ -499,14 +529,12 @@ function khumsCalc(){
   return {rows, gross, debtsDed, credit, base, due: r2(base * KHUMS_RATE)};
 }
 function khumsYear(){
-  const t = new Date(); t.setHours(0,0,0,0);
-  const mk = (y) => { const dim = new Date(y, core.khumsMonth, 0).getDate(); return new Date(y, core.khumsMonth - 1, Math.min(core.khumsDay, dim)); };
-  let next = mk(t.getFullYear());
-  if (next < t) next = mk(t.getFullYear() + 1);
-  const prev = mk(next.getFullYear() - 1);
-  const daysLeft = Math.round((next - t) / 86400000);
-  const iso = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
-  return {next:iso(next), prev:iso(prev), daysLeft};
+  const today = todayISO();
+  const next = findHijri(today, core.khumsHMonth, core.khumsHDay, 1) || addDays(today, 354);
+  const prev = findHijri(addDays(next, -1), core.khumsHMonth, core.khumsHDay, -1) || addDays(next, -354);
+  const daysLeft = Math.round((isoToUTC(next) - isoToUTC(today)) / 86400000);
+  const hn = hijri(next);
+  return {next, prev, daysLeft, hYear: hn ? hn.y : null};
 }
 function monthTotals(mk){
   const m = months[mk] || {budget:0, items:[]};
@@ -702,7 +730,7 @@ function renderOverview(){
       <a class="tile" href="#invest"><span class="label">ربح الاستثمارات</span><span class="v ${pl >= 0 ? 'up' : 'down'}">${money(pl, true)}</span>
         <span class="small muted">${pl >= 0 ? '▲' : '▼'} <span class="num">${fmt(plPct)}%</span> من رأس المال</span></a>
       <a class="tile khums" href="#khums"><span class="label">الخمس المستحق</span><span class="v">${money(K.due)}</span>
-        <span class="small muted">رأس السنة بعد ${Y.daysLeft} يوم</span></a>
+        <span class="small muted">رأس السنة ${fmtHijri(Y.next)}</span></a>
       <a class="tile" href="#wealth"><span class="label">إجمالي ما أملك</span><span class="v">${money(gross)}</span>
         <span class="small muted">${core.assets.length + core.investments.length} بند</span></a>
     </div>
@@ -964,7 +992,8 @@ function renderKhums(){
       <div class="khums-hero">
         <div><span class="label">الخمس المستحق حاليًا</span>
           <div class="big"><span class="num">${fmt(K.due)}</span> <span style="font-size:15px">${esc(core.currency)}</span></div></div>
-        <div class="small">رأس سنتك الخمسية: <b>${fmtDate(Y.next)}</b> — بعد <b class="num">${Y.daysLeft}</b> يوم</div>
+        <div class="small">رأس سنتك الخمسية: <b>${fmtHijri(Y.next)}</b> — ${Y.daysLeft ? `بعد <b class="num">${Y.daysLeft}</b> يوم` : '<b>اليوم</b>'}
+          <br><span class="muted">يوافق ${fmtDate(Y.next)} · السنة الحالية بدأت ${fmtHijri(Y.prev)}</span></div>
         <div class="row-btns">
           <button class="btn brass" id="payKhums" ${K.due > 0 ? '' : 'disabled'}>سجّل دفع الخمس</button>
           <button class="btn" id="khumsDate">غيّر رأس السنة</button>
@@ -991,9 +1020,9 @@ function renderKhums(){
         <p class="note" style="margin:10px 0 0">لتعديل المبلغ المخمّس لأي بند، افتحه من قسم الأموال أو الاستثمارات.</p>
       </div>
       <div class="panel">
-        <div class="panel-head"><h2>سجل الدفعات</h2><span class="small muted">هذه السنة: ${money(paidYear)}</span></div>
+        <div class="panel-head"><h2>سجل الدفعات</h2><span class="small muted">السنة الحالية: ${money(paidYear)}</span></div>
         <div class="list">${core.khums.payments.length ? core.khums.payments.slice().sort((a, b) => b.date.localeCompare(a.date)).map(p => `
-          <button class="item" data-pay="${p.id}"><span class="t">${fmtDate(p.date)}</span>
+          <button class="item" data-pay="${p.id}"><span class="t">${fmtHijri(p.date)} <span class="muted small">· ${fmtDate(p.date)}</span></span>
             <span class="s">${p.full ? 'سداد كامل' : 'دفعة جزئية'}${p.from ? ' · من ' + esc(p.from) : ''}${p.note ? ' · ' + esc(p.note) : ''}</span>
             <span class="amt" style="color:var(--brass)">${money(p.amount)}</span></button>`).join('') : `<div class="empty">ما سجّلت أي دفعة خمس بعد.</div>`}</div>
       </div>
@@ -1001,10 +1030,10 @@ function renderKhums(){
     <p class="note">الحساب هنا تقريبي ومبني على القاعدة العامة: خمس الفائض من أرباح السنة بعد المؤونة عند رأس السنة الخمسية. تفاصيل مثل الذهب المستعمل، والبيت، ورأس مال التجارة، والهدايا، تختلف بين المراجع — راجع رسالة مرجعك أو وكيله.</p>`;
 
   $('#khumsDate').onclick = () => openSheet({
-    title:'رأس السنة الخمسية', note:'التاريخ اللي تحاسب فيه نفسك كل سنة (بالميلادي).',
-    fields:[{id:'m', label:'الشهر', type:'select', options:MONTHS.map((n, i) => [i + 1, n]), value:core.khumsMonth},
-            {id:'d', label:'اليوم', type:'select', options:Array.from({length:31}, (_, i) => [i + 1, String(i + 1)]), value:core.khumsDay}],
-    onSave:v2 => { core.khumsMonth = +v2.m; core.khumsDay = +v2.d; save('core'); }
+    title:'رأس السنة الخمسية', note:'التاريخ الهجري اللي تحاسب فيه نفسك كل سنة. يُحسب حسب تقويم أم القرى، وقد يختلف يومًا عن رؤية الهلال.',
+    fields:[{id:'d', label:'اليوم', type:'select', options:Array.from({length:30}, (_, i) => [i + 1, String(i + 1)]), value:core.khumsHDay},
+            {id:'m', label:'الشهر الهجري', type:'select', options:HMONTHS.map((n, i) => [i + 1, n]), value:core.khumsHMonth}],
+    onSave:v2 => { core.khumsHMonth = +v2.m; core.khumsHDay = +v2.d; save('core'); }
   });
   $('#payKhums').onclick = () => payKhums();
   $('#markAll').onclick = () => confirmSheet('سيتم اعتبار الرصيد الحالي لكل أموالك واستثماراتك مخمّسًا بالكامل، ويصير الخمس المستحق صفرًا. استخدمها إذا كنت دفعت الخمس خارج التطبيق.', 'نعم، اعتمد', () => {
@@ -1013,7 +1042,7 @@ function renderKhums(){
   });
   v.querySelectorAll('[data-pay]').forEach(b => b.onclick = () => {
     const p = core.khums.payments.find(x => x.id === b.dataset.pay); if (!p) return;
-    openSheet({title:'دفعة خمس', note:`${fmtDate(p.date)} — ${money(p.amount)}<br>حذف الدفعة يمسحها من السجل فقط، ولا يرجّع أرصدة البنود.`,
+    openSheet({title:'دفعة خمس', note:`${fmtHijri(p.date)} — ${money(p.amount)}<br>حذف الدفعة يمسحها من السجل فقط، ولا يرجّع أرصدة البنود.`,
       fields:[{id:'note', label:'ملاحظة', type:'text', value:p.note}], onSave:v2 => { p.note = v2.note; save('core'); },
       onDelete:() => { core.khums.payments = core.khums.payments.filter(x => x !== p); save('core'); closeSheet(); render(); }});
   });
@@ -1025,7 +1054,7 @@ function payKhums(){
   openSheet({
     title:'سجّل دفع الخمس',
     note:`المستحق حاليًا: <b>${money(K.due)}</b>. إذا دفعت المبلغ كامل، تُعتبر كل أموالك الحالية مخمّسة.`,
-    fields:[moneyField('amount', 'المبلغ المدفوع', K.due), {id:'date', label:'تاريخ الدفع', type:'date', value:todayISO()},
+    fields:[moneyField('amount', 'المبلغ المدفوع', K.due), {id:'date', label:'تاريخ الدفع (ميلادي)', type:'date', value:todayISO(), hint:`اليوم: ${fmtHijri(todayISO())}`},
             {id:'from', label:'دفعته من', type:'select', options:opts, value:defFrom, hint:'يُخصم المبلغ من رصيد هذا البند تلقائيًا.'},
             {id:'note', label:'ملاحظة', type:'text', placeholder:'مثلًا: لمكتب المرجع'}],
     onSave:v2 => {
@@ -1110,6 +1139,16 @@ async function wipe(){
   render(); toast('تم المسح');
 }
 function normalizeCore(c){
+  c = c || {};
+  // نقل رأس السنة الميلادي القديم إلى ما يوافقه بالهجري
+  if (c.khumsHMonth == null && c.khumsMonth){
+    const t = new Date(); let y = t.getFullYear();
+    let iso = `${y}-${pad(c.khumsMonth)}-${pad(Math.min(c.khumsDay || 1, 28))}`;
+    if (iso < todayISO()) iso = `${y + 1}` + iso.slice(4);
+    const h = hijri(iso);
+    if (h){ c.khumsHMonth = h.m; c.khumsHDay = h.d; }
+  }
+  delete c.khumsMonth; delete c.khumsDay;
   const e = emptyCore();
   const o = Object.assign(e, c || {});
   o.khums = Object.assign(emptyCore().khums, o.khums || {});
