@@ -283,6 +283,7 @@
     <a href="#debts" data-tab="debts">الديون</a>
     <a href="#invest" data-tab="invest">الاستثمارات</a>
     <a href="#khums" data-tab="khums">الخمس</a>
+    <a href="#laundry" data-tab="laundry">المغسلة</a>
   </div>
 </nav>
 
@@ -296,6 +297,7 @@
   <section class="view" id="view-debts" hidden></section>
   <section class="view" id="view-invest" hidden></section>
   <section class="view" id="view-khums" hidden></section>
+  <section class="view" id="view-laundry" hidden></section>
 </main>
 
 <div class="scrim" id="scrim" hidden>
@@ -1463,6 +1465,111 @@ function payKhums(){
   });
 }
 
+/* ================= المغسلة (مستقلة عن باقي الحسابات) ================= */
+const LKIND = {
+  owed:{title:'ديون لها', who:'عند مين؟', ph:'مثلًا: فندق النخيل', act:'استلمت دفعة', done:'✓ استلمته كامل', paidWord:'استلمت', cls:'up', empty:'الديون اللي للمغسلة عند الزباين أو غيرهم.'},
+  owes:{title:'ديون عليها', who:'لمين؟', ph:'مثلًا: مورّد المنظفات', act:'سدّدت دفعة', done:'✓ مسدّد بالكامل', paidWord:'سدّدت', cls:'down', empty:'الديون اللي على المغسلة للموردين أو غيرهم.'}
+};
+function laundry(){ const l = core.laundry = core.laundry || {}; l.owed = l.owed || []; l.owes = l.owes || []; return l; }
+function renderLaundry(){
+  const L = laundry(), v = $('#view-laundry');
+  const owed = sum(L.owed, x => x.amount), owes = sum(L.owes, x => x.amount), net = owed - owes;
+  const col = kind => {
+    const K = LKIND[kind];
+    const list = L[kind].slice().sort((a, b) => (a.amount <= 0) - (b.amount <= 0) || b.amount - a.amount);
+    const log = [];
+    L[kind].forEach(x => (x.payments || []).forEach(p => log.push({...p, x})));
+    log.sort((a, b) => b.date.localeCompare(a.date));
+    return `<div class="panel">
+      <div class="panel-head"><h2>${K.title}</h2><button class="btn sm primary" data-l-add="${kind}">+ أضف</button></div>
+      <div>${list.length ? list.map(x => {
+        const orig = x.original || x.amount, paid = Math.max(0, orig - x.amount), pc = orig ? paid / orig * 100 : 0, done = x.amount <= 0;
+        return `<div class="debt${done ? ' done' : ''}">
+          <div class="debt-top">
+            <div><div class="t">${esc(x.name)}</div>
+              <div class="small muted">${done ? `<span class="chip good">${K.done}</span>` : (x.dueDate ? `الموعد ${fmtDate(x.dueDate)}` : 'بدون موعد')}${x.note ? ' · ' + esc(x.note) : ''}</div></div>
+            <div class="amt ${done ? '' : K.cls}">${money(x.amount)}<div class="small muted" style="font-weight:500">باقي</div></div>
+          </div>
+          <div class="meter"><div style="width:${pc}%"></div></div>
+          <div class="debt-meta"><span>${K.paidWord} ${money(paid)} من ${money(orig)} (<span class="num">${Math.round(pc)}%</span>)</span></div>
+          <div class="row-btns">${done ? '' : `<button class="btn sm primary" data-l-pay="${kind}|${x.id}">${K.act}</button>`}<button class="btn sm" data-l-edit="${kind}|${x.id}">تعديل</button></div>
+        </div>`; }).join('') : `<div class="empty">${K.empty}</div>`}</div>
+      ${log.length ? `<h3 class="label" style="margin:16px 0 4px">السجل</h3><div class="list">${log.map(p => `
+        <button class="item" data-l-log="${kind}|${p.x.id}|${p.id}">
+          <span class="t">${esc(p.x.name)}</span>
+          <span class="s">${fmtDate(p.date)}${p.note ? ' · ' + esc(p.note) : ''}</span>
+          <span class="amt">${money(p.amount)}</span></button>`).join('')}</div>` : ''}
+    </div>`;
+  };
+  v.innerHTML = `
+    <div class="panel" style="display:grid;gap:4px">
+      <h2 style="font-family:var(--font-display);font-size:20px;margin:0">المغسلة</h2>
+      <span class="small muted">حسابات المغسلة منفصلة، وما تدخل في ثروتك ولا استثماراتك ولا الخمس.</span>
+    </div>
+    <div class="stats">
+      <div class="stat"><span class="label">ديون لها</span><b class="up">${money(owed)}</b></div>
+      <div class="stat"><span class="label">ديون عليها</span><b class="down">${money(owes)}</b></div>
+      <div class="stat"><span class="label">الصافي</span><b class="${net >= 0 ? 'up' : 'down'}">${money(net, true)}</b></div>
+      <div class="stat"><span class="label">عدد الديون المفتوحة</span><b class="num">${L.owed.concat(L.owes).filter(x => x.amount > 0).length}</b></div>
+    </div>
+    <div class="grid2">${col('owed')}${col('owes')}</div>`;
+  v.querySelectorAll('[data-l-add]').forEach(b => b.onclick = () => editLaundry(b.dataset.lAdd, null));
+  v.querySelectorAll('[data-l-edit]').forEach(b => b.onclick = () => { const [k, id] = b.dataset.lEdit.split('|'); editLaundry(k, id); });
+  v.querySelectorAll('[data-l-pay]').forEach(b => b.onclick = () => { const [k, id] = b.dataset.lPay.split('|'); payLaundry(k, id); });
+  v.querySelectorAll('[data-l-log]').forEach(b => b.onclick = () => {
+    const [k, xid, pid] = b.dataset.lLog.split('|');
+    const x = laundry()[k].find(y => y.id === xid); if (!x) return;
+    const p = (x.payments || []).find(y => y.id === pid); if (!p) return;
+    openSheet({
+      title:'دفعة', note:`${esc(x.name)} — ${money(p.amount)} بتاريخ ${fmtDate(p.date)}<br>حذفها يرجّع المبلغ للباقي.`,
+      fields:[{id:'note', label:'ملاحظة', type:'text', value:p.note}],
+      onSave:v2 => { p.note = v2.note; save('core'); },
+      deleteLabel:'حذف الدفعة',
+      onDelete:() => { x.payments = x.payments.filter(y => y !== p); x.amount = r2(x.amount + p.amount); save('core'); closeSheet(); render(); }
+    });
+  });
+}
+function editLaundry(kind, id){
+  const K = LKIND[kind], list = laundry()[kind];
+  const x = id ? list.find(y => y.id === id) : null;
+  openSheet({
+    title: (x ? 'تعديل — ' : 'إضافة — ') + K.title,
+    fields:[
+      {id:'name', label:K.who, type:'text', value:x?.name, placeholder:K.ph, required:true},
+      {...moneyField('original', 'المبلغ الأصلي', x ? x.original : '', 'اتركه فاضي إذا كان نفس الباقي.'), optional:true},
+      moneyField('amount', 'المبلغ الباقي', x ? x.amount : ''),
+      {id:'dueDate', label:'الموعد (اختياري)', type:'date', value:x?.dueDate || ''},
+      {id:'note', label:'ملاحظة', type:'text', value:x?.note}
+    ],
+    onSave:v2 => {
+      const paid = x ? sum(x.payments || [], p => p.amount) : 0;
+      if (!v2.original || v2.original < v2.amount + paid) v2.original = r2(v2.amount + paid);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(v2.dueDate)) v2.dueDate = '';
+      if (x) Object.assign(x, v2); else list.push({id:uid(), payments:[], ...v2});
+      save('core');
+    },
+    onDelete: x ? () => { laundry()[kind] = list.filter(y => y !== x); save('core'); closeSheet(); render(); } : null,
+    deleteConfirm:'حذف الدين يمسحه مع سجله. متأكد؟'
+  });
+}
+function payLaundry(kind, id){
+  const K = LKIND[kind], x = laundry()[kind].find(y => y.id === id); if (!x) return;
+  openSheet({
+    title:`${K.act}: ${x.name}`,
+    note:`الباقي: <b>${money(x.amount)}</b>`,
+    fields:[moneyField('amount', 'المبلغ', x.amount), {id:'date', label:'التاريخ', type:'date', value:todayISO()}, {id:'note', label:'ملاحظة', type:'text'}],
+    onSave:v2 => {
+      if (!v2.amount) return 'اكتب المبلغ.';
+      if (v2.amount > x.amount + 0.001) return `المبلغ أكبر من الباقي (${plain(x.amount)}).`;
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(v2.date) ? v2.date : todayISO();
+      x.amount = r2(x.amount - v2.amount);
+      (x.payments = x.payments || []).push({id:uid(), date, amount:v2.amount, note:v2.note});
+      save('core');
+      toast(x.amount <= 0 ? 'تم — خلص الدين' : `تم — باقي ${plain(x.amount)}`);
+    }
+  });
+}
+
 /* ================= الإعدادات والنسخ الاحتياطي ================= */
 function openSettings(){
   openSheet({
@@ -1542,6 +1649,8 @@ function normalizeCore(c){
   if ((c.khums || {}).lastKhumsed == null) o.khums.lastKhumsed = r2(sum(o.investments, i => Math.min(+i.khumsed || 0, +i.value || 0)));
   o.investments.forEach(i => { if (!Array.isArray(i.dist)) i.dist = []; });
   if (!Array.isArray(o.receivables)) o.receivables = [];
+  o.laundry = o.laundry || {};
+  ['owed', 'owes'].forEach(k => { if (!Array.isArray(o.laundry[k])) o.laundry[k] = []; o.laundry[k].forEach(x => { if (!Array.isArray(x.payments)) x.payments = []; }); });
   o.receivables.forEach(r => { if (!Array.isArray(r.payments)) r.payments = []; });
   o.debts.forEach(d => {
     if (!Array.isArray(d.payments)) d.payments = [];
@@ -1552,13 +1661,13 @@ function normalizeCore(c){
 }
 
 /* ================= التنقل ================= */
-const TABS = ['overview', 'expenses', 'debts', 'invest', 'khums'];
+const TABS = ['overview', 'expenses', 'debts', 'invest', 'khums', 'laundry'];
 function render(){
   if (!core) return;
   $('#demoBar').hidden = !core.demo;
   document.querySelectorAll('nav.tabs a').forEach(a => { if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   TABS.forEach(t => $('#view-' + t).hidden = t !== tab);
-  ({overview:renderOverview, expenses:renderExpenses, debts:renderDebts, invest:renderInvest, khums:renderKhums})[tab]();
+  ({overview:renderOverview, expenses:renderExpenses, debts:renderDebts, invest:renderInvest, khums:renderKhums, laundry:renderLaundry})[tab]();
 }
 function route(){
   const h = location.hash.replace('#', '');
@@ -1569,6 +1678,10 @@ function route(){
 window.addEventListener('hashchange', route);
 let rzT; window.addEventListener('resize', () => { clearTimeout(rzT); rzT = setTimeout(render, 150); });
 $('#settingsBtn').onclick = openSettings;
+// احفظ فورًا قبل إغلاق الصفحة أو إخفائها حتى لا يضيع آخر تعديل
+const flushNow = () => { if (store.dirty.size){ clearTimeout(store.timer); store.flush(); } };
+window.addEventListener('pagehide', flushNow);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushNow(); });
 $('#clearDemo').onclick = () => confirmSheet('سيتم مسح الأرقام التجريبية لتبدأ ببياناتك.', 'امسحها', async () => {
   const old = Object.keys(months);
   await store.wipeAll();
