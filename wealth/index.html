@@ -449,7 +449,7 @@ function demoData(){
     const d = Math.max(1, Math.min(day, Math.round(1 + i * (day - 1) / sample.length)));
     items.push({id:uid(), d:`${mk}-${pad(d)}`, a:s[1], c:s[0], n:s[2]});
   });
-  m[mk] = {budget:4500, items};
+  m[mk] = {budget:4500, items, income:[{id:uid(), d:`${mk}-01`, a:500, n:'مكافأة'}]};
   for (let k = 1; k <= 5; k++){
     const pk = shiftMonth(mk, -k);
     const base = [3900, 4300, 3600, 4800, 4100][k-1];
@@ -519,7 +519,7 @@ const store = {
           else {
             const m = months[k];
             const ref = this.coll.doc('m-' + k);
-            if (!m || (!m.items.length && !m.budget)) await ref.delete().catch(() => {});
+            if (!m || (!m.items.length && !m.budget && !(m.income || []).length)) await ref.delete().catch(() => {});
             else await ref.set(JSON.parse(JSON.stringify(m)));
           }
         }
@@ -592,7 +592,10 @@ function monthTotals(mk){
   const dim = daysInMonth(mk);
   const byDay = Array(dim).fill(0);
   m.items.forEach(x => { const d = +x.d.slice(8, 10); if (d >= 1 && d <= dim) byDay[d-1] += +x.a || 0; });
-  return {m, total, byCat, byDay, dim};
+  const income = sum(m.income || [], x => x.a);
+  const base = +m.budget || 0;
+  // سعة المصروفات = الميزانية + إيرادات الشهر
+  return {m, total, byCat, byDay, dim, income, base, cap: base + income};
 }
 
 /* ================= الرسم: أعمدة ================= */
@@ -769,7 +772,7 @@ function renderOverview(){
   const mk = monthKeyOf(todayISO());
   const M = monthTotals(mk);
   const pl = T.invPL, plPct = T.invCost ? pl / T.invCost * 100 : 0;
-  const budget = +M.m.budget || 0;
+  const budget = M.cap;
   const v = $('#view-overview');
 
   const byType = {};
@@ -790,7 +793,7 @@ function renderOverview(){
     </div>
     <div class="tiles">
       <a class="tile" href="#expenses"><span class="label">مصروف ${monthName(mk)}</span><span class="v">${money(M.total)}</span>
-        ${budget ? `<span class="small muted">من ميزانية ${money(budget)}</span><div class="meter ${M.total > budget ? 'over' : M.total > budget * .85 ? 'warn' : ''}"><div style="width:${Math.min(100, M.total / budget * 100)}%"></div></div>` : `<span class="small muted">${M.m.items.length} عملية</span>`}</a>
+        ${budget ? `<span class="small muted">من ميزانية ${money(budget)}${M.income ? ` (منها إيرادات ${money(M.income)})` : ''}</span><div class="meter ${M.total > budget ? 'over' : M.total > budget * .85 ? 'warn' : ''}"><div style="width:${Math.min(100, M.total / budget * 100)}%"></div></div>` : `<span class="small muted">${M.m.items.length} عملية</span>`}</a>
       <a class="tile" href="#invest"><span class="label">ربح الاستثمارات</span><span class="v ${pl >= 0 ? 'up' : 'down'}">${money(pl, true)}</span>
         <span class="small muted">${pl >= 0 ? '▲' : '▼'} <span class="num">${fmt(plPct)}%</span> من رأس المال</span></a>
       <a class="tile khums" href="#khums"><span class="label">الخمس المستحق</span><span class="v">${money(K.due)}</span>
@@ -821,8 +824,9 @@ function renderExpenses(){
   const today = todayISO();
   const elapsed = isCur ? +today.slice(8, 10) : (mk < curMk ? M.dim : 0);
   const avg = elapsed ? M.total / elapsed : 0;
-  const budget = +M.m.budget || 0;
+  const baseBudget = M.base, budget = M.cap;
   const remain = budget - M.total;
+  const incomes = (M.m.income || []).slice().sort((a, b) => b.d.localeCompare(a.d));
   const defDate = isCur ? today : `${mk}-01`;
   const v = $('#view-expenses');
 
@@ -861,10 +865,23 @@ function renderExpenses(){
     <div class="panel">
       <div class="panel-head"><h2>ميزانية ${monthName(mk)}</h2>${budget ? `<span class="chip ${M.total > budget ? 'bad' : M.total > budget * .85 ? 'warn' : 'good'}">صرفت <span class="num">${Math.round(M.total / budget * 100)}%</span></span>` : '<span class="small muted">اكتب المبلغ واضغط حفظ</span>'}</div>
       <form class="budget-box" id="budgetForm" autocomplete="off">
-        <div class="field"><label for="budgetIn">الميزانية الشهرية</label><div class="money-in"><input type="text" inputmode="decimal" id="budgetIn" value="${budget ? r2(budget) : ''}" placeholder="مثلًا: 5000"><span>${esc(core.currency)}</span></div></div>
+        <div class="field"><label for="budgetIn">الميزانية الشهرية</label><div class="money-in"><input type="text" inputmode="decimal" id="budgetIn" value="${baseBudget ? r2(baseBudget) : ''}" placeholder="مثلًا: 5000"><span>${esc(core.currency)}</span></div></div>
         <div class="row-btns"><button class="btn primary" type="submit">حفظ</button><button class="btn" type="button" id="budgetAll">طبّقها على الأشهر الجاية</button></div>
-        <div class="meter-wrap">${budget ? `<div class="small muted">صرفت ${money(M.total)} من ${money(budget)}</div><div class="meter ${M.total > budget ? 'over' : M.total > budget * .85 ? 'warn' : ''}"><div style="width:${Math.min(100, M.total / budget * 100)}%"></div></div>` : '<div class="small muted">بدون ميزانية ما يقدر الموقع ينبّهك إذا قربت تتجاوز.</div>'}</div>
+        <div class="meter-wrap">${budget ? `${M.income ? `<div class="small"><b>سعة المصروفات:</b> ${money(baseBudget)} + إيرادات ${money(M.income)} = <b>${money(budget)}</b></div>` : ''}<div class="small muted">صرفت ${money(M.total)} من ${money(budget)}</div><div class="meter ${M.total > budget ? 'over' : M.total > budget * .85 ? 'warn' : ''}"><div style="width:${Math.min(100, M.total / budget * 100)}%"></div></div>` : '<div class="small muted">بدون ميزانية ما يقدر الموقع ينبّهك إذا قربت تتجاوز.</div>'}</div>
       </form>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head"><h2>إيرادات ${monthName(mk)}</h2><span class="small ${M.income ? 'up' : 'muted'}">${M.income ? `+ ${money(M.income)} على سعة المصروفات` : 'أي إيراد تضيفه يزيد سعة المصروفات'}</span></div>
+      <form class="quick" id="incomeAdd" autocomplete="off">
+        <div class="field"><label for="in_amount">المبلغ</label><div class="money-in"><input type="text" inputmode="decimal" id="in_amount" placeholder="0"><span>${esc(core.currency)}</span></div></div>
+        <div class="field"><label for="in_date">التاريخ</label><input type="date" id="in_date" value="${defDate}"></div>
+        <div class="field full"><label for="in_note">المصدر</label><input type="text" id="in_note" placeholder="مثلًا: راتب إضافي، بيع، مكافأة"></div>
+        <div class="field full" style="align-self:end"><button class="btn primary" type="submit" style="width:100%;padding-block:10px">أضف الإيراد</button></div>
+      </form>
+      ${incomes.length ? `<div class="list" style="margin-top:12px">${incomes.map(x => `
+        <button class="item" data-inc="${x.id}"><span class="t">${esc(x.n || 'إيراد')}</span>
+          <span class="s">${fmtDate(x.d)}</span><span class="amt up">${money(x.a, true)}</span></button>`).join('')}</div>` : ''}
     </div>
 
     <div class="grid2">
@@ -924,6 +941,31 @@ function renderExpenses(){
     toast('طُبّقت على هذا الشهر و١٢ شهر بعده'); render();
   };
   v.querySelectorAll('[data-exp]').forEach(b => b.onclick = () => editExpense(b.dataset.exp));
+  $('#incomeAdd').onsubmit = e => {
+    e.preventDefault();
+    const a = parseNum($('#in_amount').value);
+    if (!isFinite(a) || a <= 0){ $('#in_amount').focus(); toast('اكتب مبلغ صحيح'); return; }
+    const d = $('#in_date').value || defDate, k = monthKeyOf(d);
+    const md = monthDoc(k); (md.income = md.income || []).push({id:uid(), d, a:r2(a), n:$('#in_note').value.trim()});
+    save(k);
+    toast(k !== viewMonth ? `أُضيف إلى ${monthName(k)}` : `زادت سعة المصروفات ${plain(a)}`);
+    render();
+  };
+  v.querySelectorAll('[data-inc]').forEach(b => b.onclick = () => {
+    const m = monthDoc(mk), x = (m.income || []).find(i => i.id === b.dataset.inc); if (!x) return;
+    openSheet({
+      title:'تعديل إيراد',
+      fields:[moneyField('a', 'المبلغ', x.a), {id:'d', label:'التاريخ', type:'date', value:x.d}, {id:'n', label:'المصدر', type:'text', value:x.n}],
+      onSave:v2 => {
+        if (!v2.a) return 'المبلغ لازم يكون أكبر من صفر.';
+        const d = /^\d{4}-\d{2}-\d{2}$/.test(v2.d) ? v2.d : x.d;
+        Object.assign(x, {a:v2.a, d, n:v2.n});
+        const nk = monthKeyOf(d);
+        if (nk !== mk){ m.income = m.income.filter(i => i !== x); const n2 = monthDoc(nk); (n2.income = n2.income || []).push(x); save(mk, nk); } else save(mk);
+      },
+      onDelete:() => { m.income = m.income.filter(i => i !== x); save(mk); closeSheet(); render(); }
+    });
+  });
 }
 function editExpense(id){
   const mk = viewMonth, m = monthDoc(mk);
