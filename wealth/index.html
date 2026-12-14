@@ -8,6 +8,10 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Readex+Pro:wght@500;600;700&display=swap">
+<script>
+  (function(){ var l = 'soft'; try { l = localStorage.getItem('wealth-look') || 'soft'; } catch(e){}
+    if (l !== 'auto') document.documentElement.setAttribute('data-look', l); })();
+</script>
 <style>
   /* التخطيط: دفتر حسابات بأقسام — ملخّص أعلى كل قسم ثم التفاصيل، عمود واحد على الجوال وعمودان على الشاشات العريضة. */
   :root{
@@ -30,6 +34,9 @@
     --hero-2:#0b271d;
     --hero-ink:#eef6f1;
     --hero-ink-2:#a9c7b8;
+    --hero-line:rgba(255,255,255,.18);
+    --hero-fill:rgba(255,255,255,.06);
+    --hero-fill-2:rgba(255,255,255,.12);
     --scrim:rgba(10,20,15,.45);
     --shadow:0 14px 34px -18px rgba(12,40,28,.35);
     --font-display:'Readex Pro','IBM Plex Sans Arabic',system-ui,sans-serif;
@@ -41,6 +48,7 @@
       --bg:#0d1411; --surface:#141e19; --surface-2:#1a2620; --ink:#e5eee9; --ink-2:#a8b8af; --ink-3:#7b8c83;
       --line:#25342c; --accent:#5ec29b; --accent-ink:#05140d; --accent-soft:#1b3a2d; --brass:#dbab5a; --brass-soft:#382d18;
       --good:#5ec98b; --bad:#f07b62; --warn:#e2a742; --hero:#10291f; --hero-2:#091a13; --hero-ink:#eef6f1; --hero-ink-2:#9cbcac;
+      --hero-line:rgba(255,255,255,.18); --hero-fill:rgba(255,255,255,.06); --hero-fill-2:rgba(255,255,255,.12);
       --scrim:rgba(0,0,0,.6); --shadow:0 14px 34px -18px rgba(0,0,0,.7);
       color-scheme:dark;
     }
@@ -49,6 +57,23 @@
     --bg:#0d1411; --surface:#141e19; --surface-2:#1a2620; --ink:#e5eee9; --ink-2:#a8b8af; --ink-3:#7b8c83;
     --line:#25342c; --accent:#5ec29b; --accent-ink:#05140d; --accent-soft:#1b3a2d; --brass:#dbab5a; --brass-soft:#382d18;
     --good:#5ec98b; --bad:#f07b62; --warn:#e2a742; --hero:#10291f; --hero-2:#091a13; --hero-ink:#eef6f1; --hero-ink-2:#9cbcac;
+    --scrim:rgba(0,0,0,.6); --shadow:0 14px 34px -18px rgba(0,0,0,.7);
+    color-scheme:dark;
+  }
+  /* المظهر المريح: ورقي دافئ وتباين هادئ، يتجاهل الوضع الداكن للجهاز */
+  :root[data-look="soft"]{
+    --bg:#f5efe4; --surface:#fffbf4; --surface-2:#efe7d8; --ink:#2f2a23; --ink-2:#5d564b; --ink-3:#857d70;
+    --line:#e3d9c8; --accent:#3d765e; --accent-ink:#ffffff; --accent-soft:#e2ece3; --brass:#8f6526; --brass-soft:#f2e5cb;
+    --good:#2e7650; --bad:#a9442f; --warn:#8f6210; --hero:#e4ecdf; --hero-2:#d5e2d6; --hero-ink:#223a2f; --hero-ink-2:#4d665a;
+    --hero-line:rgba(34,58,47,.16); --hero-fill:rgba(34,58,47,.05); --hero-fill-2:rgba(34,58,47,.1);
+    --scrim:rgba(40,34,24,.35); --shadow:0 12px 30px -20px rgba(70,55,30,.35);
+    color-scheme:light;
+  }
+  :root[data-look="dark"]{
+    --bg:#0d1411; --surface:#141e19; --surface-2:#1a2620; --ink:#e5eee9; --ink-2:#a8b8af; --ink-3:#7b8c83;
+    --line:#25342c; --accent:#5ec29b; --accent-ink:#05140d; --accent-soft:#1b3a2d; --brass:#dbab5a; --brass-soft:#382d18;
+    --good:#5ec98b; --bad:#f07b62; --warn:#e2a742; --hero:#10291f; --hero-2:#091a13; --hero-ink:#eef6f1; --hero-ink-2:#9cbcac;
+    --hero-line:rgba(255,255,255,.18); --hero-fill:rgba(255,255,255,.06); --hero-fill-2:rgba(255,255,255,.12);
     --scrim:rgba(0,0,0,.6); --shadow:0 14px 34px -18px rgba(0,0,0,.7);
     color-scheme:dark;
   }
@@ -73,8 +98,8 @@
   .brand{display:flex;align-items:center;justify-content:space-between;gap:12px}
   .brand h1{font-family:var(--font-display);font-weight:700;font-size:21px;margin:0;letter-spacing:0}
   .brand .sub{font-size:12.5px;color:var(--hero-ink-2)}
-  .icon-btn{display:inline-grid;place-items:center;width:40px;height:40px;border-radius:12px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:var(--hero-ink)}
-  .icon-btn:hover{background:rgba(255,255,255,.12)}
+  .icon-btn{display:inline-grid;place-items:center;width:40px;height:40px;border-radius:12px;border:1px solid var(--hero-line);background:var(--hero-fill);color:var(--hero-ink)}
+  .icon-btn:hover{background:var(--hero-fill-2)}
   .top-btns{display:flex;gap:8px;flex:none}
   #refreshBtn.spin svg{animation:spin .8s linear infinite}
   @keyframes spin{to{transform:rotate(-360deg)}}
@@ -83,7 +108,7 @@
   .sync.ok i{background:#6fd3a6}
   .sync.local i{background:#e2b45c}
 
-  nav.tabs{position:sticky;top:env(safe-area-inset-top,0px);z-index:20;background:var(--hero-2);border-bottom:1px solid rgba(255,255,255,.06)}
+  nav.tabs{position:sticky;top:env(safe-area-inset-top,0px);z-index:20;background:var(--hero-2);border-bottom:1px solid var(--hero-fill)}
   nav.tabs .wrap{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;padding-block:8px}
   nav.tabs .wrap::-webkit-scrollbar{display:none}
   nav.tabs a{flex:none;text-decoration:none;color:var(--hero-ink-2);font-weight:600;font-size:14px;padding:8px 14px;border-radius:10px;white-space:nowrap}
@@ -109,7 +134,7 @@
   .hero-num .label{color:var(--hero-ink-2)}
   .hero-num .big{font-family:var(--font-display);font-weight:700;font-size:clamp(30px,7vw,44px);line-height:1.1}
   .hero-num .big small{font-size:15px;font-weight:500;color:var(--hero-ink-2);margin-inline-start:6px}
-  .hero-parts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;border-top:1px solid rgba(255,255,255,.12);padding-top:12px}
+  .hero-parts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;border-top:1px solid var(--hero-fill-2);padding-top:12px}
   .hero-parts div{min-width:0}
   .hero-parts b{display:block;font-size:15px;font-weight:600;overflow-wrap:anywhere}
 
@@ -1792,11 +1817,19 @@ function editTask(id){
 }
 
 /* ================= الإعدادات والنسخ الاحتياطي ================= */
+const LOOKS = [['soft', 'مريح للعين (فاتح دافئ)'], ['dark', 'داكن'], ['auto', 'حسب إعداد الجوال']];
+function getLook(){ try { return localStorage.getItem('wealth-look') || 'soft'; } catch(e){ return 'soft'; } }
+function setLook(l){
+  try { localStorage.setItem('wealth-look', l); } catch(e){}
+  if (l === 'auto') document.documentElement.removeAttribute('data-look');
+  else document.documentElement.setAttribute('data-look', l);
+}
 function openSettings(){
   openSheet({
     title:'الإعدادات',
-    fields:[{id:'currency', label:'العملة', type:'text', value:core.currency, required:true, hint:'مثل: ر.س، د.ك، د.إ، $'}],
-    onSave:v2 => { core.currency = v2.currency.slice(0, 8); save('core'); },
+    fields:[{id:'currency', label:'العملة', type:'text', value:core.currency, required:true, hint:'مثل: ر.س، د.ك، د.إ، $'},
+      {id:'look', label:'المظهر', type:'select', options:LOOKS, value:getLook(), hint:'يُحفظ على هذا الجهاز.'}],
+    onSave:v2 => { core.currency = v2.currency.slice(0, 8); save('core'); setLook(v2.look); },
     extra:`<div><b>نسخة احتياطية</b><p class="note" style="margin:4px 0 8px">${store.mode === 'cloud' ? 'بياناتك محفوظة في حسابك ولا يشوفها غيرك. النسخة الاحتياطية للاحتياط فقط.' : 'بياناتك محفوظة في متصفح هذا الجهاز فقط. صدّر نسخة احتياطية بشكل دوري حتى لا تضيع.'}</p>
       <div class="row-btns"><button type="button" class="btn sm" id="exportBtn">تصدير (JSON)</button><button type="button" class="btn sm" id="copyBtn">نسخ البيانات</button><button type="button" class="btn sm" id="importBtn">استيراد ملف</button></div></div>
       <div><b>مسح كل شيء</b><p class="note" style="margin:4px 0 8px">يحذف كل الاستثمارات والديون والمصروفات وسجل الخمس.</p>
