@@ -189,6 +189,27 @@
   .inv-grid b{display:block;font-size:14px;overflow-wrap:anywhere}
   .inv-grid .dist{background:var(--accent-soft)}
 
+  /* ===== مهامي ===== */
+  .week-strip{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+  .wday{display:grid;justify-items:center;gap:3px;padding:8px 2px;border-radius:12px;border:1px solid var(--line);background:var(--surface);font-size:12px;color:var(--ink-2)}
+  .wday b{font-size:16px;color:var(--ink);font-family:var(--font-display)}
+  .wday .bar{width:70%;height:4px;border-radius:2px;background:var(--surface-2);overflow:hidden}
+  .wday .bar i{display:block;height:100%;background:var(--good)}
+  .wday.sel{border-color:var(--accent);background:var(--accent-soft)}
+  .wday.today b{color:var(--accent)}
+  .wday.future{opacity:.55}
+  .task{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 2px;border-top:1px solid var(--line)}
+  .task:first-child{border-top:0}
+  .tick{width:30px;height:30px;border-radius:9px;border:2px solid var(--line);background:var(--surface);display:grid;place-items:center;color:transparent;padding:0;transition:background .15s,border-color .15s}
+  .tick:hover{border-color:var(--accent)}
+  .tick svg{width:18px;height:18px}
+  .task.done .tick{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+  .task .nm{font-weight:600;overflow-wrap:anywhere;cursor:pointer}
+  .task.done .nm{text-decoration:line-through;text-decoration-thickness:2px;color:var(--ink-3)}
+  .task .meta{font-size:12px;color:var(--ink-3)}
+  .task-add{display:grid;gap:8px;grid-template-columns:minmax(0,1fr) auto auto;margin-top:12px}
+  @media (max-width:420px){.task-add{grid-template-columns:minmax(0,1fr) auto}.task-add .btn{grid-column:1 / -1}}
+
   /* ===== المصروفات ===== */
   .month-nav{display:flex;align-items:center;gap:8px}
   .month-nav h2{min-width:130px;text-align:center}
@@ -284,6 +305,7 @@
     <a href="#invest" data-tab="invest">الاستثمارات</a>
     <a href="#khums" data-tab="khums">الخمس</a>
     <a href="#laundry" data-tab="laundry">المغسلة</a>
+    <a href="#tasks" data-tab="tasks">مهامي</a>
   </div>
 </nav>
 
@@ -298,6 +320,7 @@
   <section class="view" id="view-invest" hidden></section>
   <section class="view" id="view-khums" hidden></section>
   <section class="view" id="view-laundry" hidden></section>
+  <section class="view" id="view-tasks" hidden></section>
 </main>
 
 <div class="scrim" id="scrim" hidden>
@@ -408,7 +431,7 @@ let viewMonth = monthKeyOf(todayISO());
 let tab = 'overview';
 
 function emptyCore(){
-  return {v:1, demo:false, currency:'ر.س', khumsHMonth:1, khumsHDay:1, investments:[], receivables:[], debts:[],
+  return {v:1, demo:false, currency:'ر.س', khumsHMonth:1, khumsHDay:1, investments:[], receivables:[], debts:[], tasks:[], taskLog:{},
           khums:{credit:0, lastKhumsed:0, exempt:[], payments:[], lastSettled:null}};
 }
 function monthDoc(mk){ return months[mk] || (months[mk] = {budget:0, items:[]}); }
@@ -419,6 +442,23 @@ function demoData(){
   const t = new Date();
   const th = hijri(todayISO()) || {m:1};
   c.khums.lastKhumsed = 40000;
+  {
+    const td = todayISO(), from = addDays(td, -14);
+    c.tasks = [
+      {id:uid(), name:'ورد الصباح', freq:'daily', from, note:''},
+      {id:uid(), name:'رياضة ٣٠ دقيقة', freq:'daily', from, note:''},
+      {id:uid(), name:'تسجيل مصروف اليوم', freq:'daily', from, note:''},
+      {id:uid(), name:'مراجعة حسابات المغسلة', freq:'weekly', from:weekStart(from), note:''},
+      {id:uid(), name:'زيارة الأهل', freq:'weekly', from:weekStart(from), note:''}
+    ];
+    c.taskLog = {};
+    for (let i = 1; i <= 10; i++){
+      const d = addDays(td, -i), lg = c.taskLog[d] = {};
+      c.tasks.filter(t => t.freq === 'daily').forEach((t, j) => { if ((i + j) % 4 !== 0) lg[t.id] = true; });
+    }
+    c.taskLog[td] = {[c.tasks[0].id]: true};
+    c.taskLog['w' + weekStart(td)] = {[c.tasks[3].id]: weekStart(td)};
+  }
   c.receivables = [{id:uid(), name:'سلفة لصديقي أحمد', original:5000, amount:3000, dueDate:'', khums:true, note:'',
     payments:[{id:uid(), date:`${shiftMonth(monthKeyOf(todayISO()), -1)}-15`, amount:2000, to:'', toId:'', note:''}]}];
   c.khums.exempt = [{id:uid(), name:'إرث من الوالد', amount:3000, date:`${shiftMonth(monthKeyOf(todayISO()), -2)}-10`, note:''}];
@@ -1612,6 +1652,119 @@ function payLaundry(kind, id){
   });
 }
 
+/* ================= مهامي ================= */
+const WDAYS = ['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
+const TICK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+let taskDay = null;
+function dow(iso){ return isoToUTC(iso).getUTCDay(); }
+function weekStart(iso){ return addDays(iso, -((dow(iso) + 1) % 7)); } // الأسبوع يبدأ السبت
+function tasksOf(freq, day){ return (core.tasks || []).filter(t => t.freq === freq && (!t.from || t.from <= (freq === 'weekly' ? addDays(weekStart(day), 6) : day))); }
+function dayLog(day){ const L = core.taskLog = core.taskLog || {}; return L[day] || (L[day] = {}); }
+function weekLog(day){ const L = core.taskLog = core.taskLog || {}, k = 'w' + weekStart(day); return L[k] || (L[k] = {}); }
+function dayRatio(day){
+  const ts = tasksOf('daily', day); if (!ts.length) return null;
+  const lg = (core.taskLog || {})[day] || {};
+  return ts.filter(t => lg[t.id]).length / ts.length;
+}
+function streak(t, day){
+  const L = core.taskLog || {};
+  let d = (L[day] || {})[t.id] ? day : addDays(day, -1), n = 0;
+  while ((L[d] || {})[t.id] && n < 999){ n++; d = addDays(d, -1); }
+  return n;
+}
+function renderTasks(){
+  const v = $('#view-tasks'), today = todayISO();
+  if (!taskDay) taskDay = today;
+  const day = taskDay, ws = weekStart(day);
+  const daily = tasksOf('daily', day), weekly = tasksOf('weekly', day);
+  const dl = (core.taskLog || {})[day] || {}, wl = (core.taskLog || {})['w' + ws] || {};
+  const doneD = daily.filter(t => dl[t.id]).length, doneW = weekly.filter(t => wl[t.id]).length;
+  const pct = daily.length ? Math.round(doneD / daily.length * 100) : 0;
+  const isToday = day === today, future = day > today;
+  const strip = Array.from({length:7}, (_, i) => {
+    const d = addDays(ws, i), r = dayRatio(d);
+    return `<button class="wday${d === day ? ' sel' : ''}${d === today ? ' today' : ''}${d > today ? ' future' : ''}" data-tday="${d}" aria-label="${WDAYS[dow(d)]} ${fmtDate(d)}">
+      <span>${WDAYS[dow(d)].replace('ال', '')}</span><b class="num">${+d.slice(8)}</b>
+      <span class="bar"><i style="width:${r == null || d > today ? 0 : Math.round(r * 100)}%"></i></span></button>`;
+  }).join('');
+  const row = (t, done, meta) => `<div class="task${done ? ' done' : ''}">
+      <button class="tick" data-tick="${t.id}" aria-pressed="${done}" aria-label="${done ? 'إلغاء الشطب' : 'شطب'}: ${esc(t.name)}">${TICK}</button>
+      <div style="min-width:0"><div class="nm" data-tedit="${t.id}">${esc(t.name)}</div>${meta ? `<div class="meta">${meta}</div>` : ''}</div>
+      <button class="btn sm ghost" data-tedit="${t.id}" aria-label="تعديل">تعديل</button>
+    </div>`;
+  v.innerHTML = `
+    <div class="panel">
+      <div class="panel-head">
+        <div class="month-nav">
+          <button class="btn sm" id="tNext" aria-label="اليوم التالي">›</button>
+          <h2 style="min-width:150px">${WDAYS[dow(day)]} ${fmtDate(day)}</h2>
+          <button class="btn sm" id="tPrev" aria-label="اليوم السابق">‹</button>
+        </div>
+        ${isToday ? '<span class="chip good">اليوم</span>' : '<button class="btn sm ghost" id="tToday">العودة لليوم</button>'}
+      </div>
+      <div class="week-strip">${strip}</div>
+    </div>
+    <div class="stats">
+      <div class="stat"><span class="label">مهام ${isToday ? 'اليوم' : 'هذا اليوم'}</span><b><span class="num">${doneD}</span> من <span class="num">${daily.length}</span></b>
+        <div class="meter"><div style="width:${pct}%;background:var(--good)"></div></div></div>
+      <div class="stat"><span class="label">مهام الأسبوع</span><b><span class="num">${doneW}</span> من <span class="num">${weekly.length}</span></b>
+        <div class="meter"><div style="width:${weekly.length ? Math.round(doneW / weekly.length * 100) : 0}%;background:var(--good)"></div></div></div>
+    </div>
+    <div class="grid2">
+      <div class="panel">
+        <div class="panel-head"><h2>المهام اليومية</h2>${daily.length && doneD === daily.length ? '<span class="chip good">✓ خلّصت كل مهام اليوم</span>' : ''}</div>
+        <div>${daily.length ? daily.map(t => { const st = streak(t, day); return row(t, !!dl[t.id], st > 1 ? `متواصل ${st} أيام` : ''); }).join('') : '<div class="empty">أضف المهام اللي تبغى تسويها كل يوم.</div>'}</div>
+        ${future ? '<p class="note" style="margin:8px 0 0">هذا يوم جاي، تقدر تشطب لما يجي.</p>' : ''}
+        <form class="task-add" data-tadd="daily" autocomplete="off">
+          <input type="text" id="tadd_daily" placeholder="مهمة يومية جديدة، مثلًا: ورد الصباح" aria-label="مهمة يومية جديدة">
+          <button class="btn primary" type="submit">+ أضف</button>
+        </form>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h2>مهام الأسبوع</h2><span class="small muted">${fmtDate(ws)} – ${fmtDate(addDays(ws, 6))}</span></div>
+        <div>${weekly.length ? weekly.map(t => row(t, !!wl[t.id], wl[t.id] ? `أنجزتها يوم ${WDAYS[dow(wl[t.id])]}` : (t.note ? esc(t.note) : 'مرة وحدة في الأسبوع'))).join('') : '<div class="empty">أضف المهام اللي تسويها مرة في الأسبوع.</div>'}</div>
+        <form class="task-add" data-tadd="weekly" autocomplete="off">
+          <input type="text" id="tadd_weekly" placeholder="مهمة أسبوعية جديدة، مثلًا: زيارة الأهل" aria-label="مهمة أسبوعية جديدة">
+          <button class="btn primary" type="submit">+ أضف</button>
+        </form>
+      </div>
+    </div>`;
+
+  $('#tPrev').onclick = () => { taskDay = addDays(day, -1); render(); };
+  $('#tNext').onclick = () => { taskDay = addDays(day, 1); render(); };
+  if ($('#tToday')) $('#tToday').onclick = () => { taskDay = today; render(); };
+  v.querySelectorAll('[data-tday]').forEach(b => b.onclick = () => { taskDay = b.dataset.tday; render(); });
+  v.querySelectorAll('[data-tick]').forEach(b => b.onclick = () => {
+    if (future){ toast('ما تقدر تشطب يوم ما جا'); return; }
+    const t = core.tasks.find(x => x.id === b.dataset.tick); if (!t) return;
+    const lg = t.freq === 'weekly' ? weekLog(day) : dayLog(day);
+    if (lg[t.id]) delete lg[t.id]; else lg[t.id] = t.freq === 'weekly' ? day : true;
+    save('core'); render();
+  });
+  v.querySelectorAll('[data-tedit]').forEach(b => b.onclick = () => editTask(b.dataset.tedit));
+  v.querySelectorAll('[data-tadd]').forEach(f => f.onsubmit = e => {
+    e.preventDefault();
+    const freq = f.dataset.tadd, inp = $('#tadd_' + freq), name = inp.value.trim();
+    if (!name){ inp.focus(); return; }
+    (core.tasks = core.tasks || []).push({id:uid(), name, freq, from:freq === 'weekly' ? weekStart(today) : today, note:''});
+    save('core'); render(); $('#tadd_' + freq).focus();
+  });
+}
+function editTask(id){
+  const t = (core.tasks || []).find(x => x.id === id); if (!t) return;
+  openSheet({
+    title:'تعديل مهمة',
+    fields:[
+      {id:'name', label:'المهمة', type:'text', value:t.name, required:true},
+      {id:'freq', label:'التكرار', type:'select', options:[['daily', 'يومية'], ['weekly', 'أسبوعية']], value:t.freq},
+      {id:'note', label:'ملاحظة', type:'text', value:t.note}
+    ],
+    onSave:v2 => { Object.assign(t, v2); save('core'); },
+    deleteConfirm:'حذف المهمة يشيلها من القائمة. متأكد؟',
+    onDelete:() => { core.tasks = core.tasks.filter(x => x !== t); save('core'); closeSheet(); render(); }
+  });
+}
+
 /* ================= الإعدادات والنسخ الاحتياطي ================= */
 function openSettings(){
   openSheet({
@@ -1691,6 +1844,8 @@ function normalizeCore(c){
   if ((c.khums || {}).lastKhumsed == null) o.khums.lastKhumsed = r2(sum(o.investments, i => Math.min(+i.khumsed || 0, +i.value || 0)));
   o.investments.forEach(i => { if (!Array.isArray(i.dist)) i.dist = []; });
   if (!Array.isArray(o.receivables)) o.receivables = [];
+  if (!Array.isArray(o.tasks)) o.tasks = [];
+  if (!o.taskLog || typeof o.taskLog !== 'object') o.taskLog = {};
   o.laundry = o.laundry || {};
   ['owed', 'owes'].forEach(k => { if (!Array.isArray(o.laundry[k])) o.laundry[k] = []; o.laundry[k].forEach(x => { if (!Array.isArray(x.payments)) x.payments = []; }); });
   o.receivables.forEach(r => { if (!Array.isArray(r.payments)) r.payments = []; });
@@ -1703,13 +1858,13 @@ function normalizeCore(c){
 }
 
 /* ================= التنقل ================= */
-const TABS = ['overview', 'expenses', 'debts', 'invest', 'khums', 'laundry'];
+const TABS = ['overview', 'expenses', 'debts', 'invest', 'khums', 'laundry', 'tasks'];
 function render(){
   if (!core) return;
   $('#demoBar').hidden = !core.demo;
   document.querySelectorAll('nav.tabs a').forEach(a => { if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   TABS.forEach(t => $('#view-' + t).hidden = t !== tab);
-  ({overview:renderOverview, expenses:renderExpenses, debts:renderDebts, invest:renderInvest, khums:renderKhums, laundry:renderLaundry})[tab]();
+  ({overview:renderOverview, expenses:renderExpenses, debts:renderDebts, invest:renderInvest, khums:renderKhums, laundry:renderLaundry, tasks:renderTasks})[tab]();
 }
 function route(){
   const h = location.hash.replace('#', '');
