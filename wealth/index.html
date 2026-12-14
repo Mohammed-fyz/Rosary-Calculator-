@@ -75,6 +75,9 @@
   .brand .sub{font-size:12.5px;color:var(--hero-ink-2)}
   .icon-btn{display:inline-grid;place-items:center;width:40px;height:40px;border-radius:12px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:var(--hero-ink)}
   .icon-btn:hover{background:rgba(255,255,255,.12)}
+  .top-btns{display:flex;gap:8px;flex:none}
+  #refreshBtn.spin svg{animation:spin .8s linear infinite}
+  @keyframes spin{to{transform:rotate(-360deg)}}
   .sync{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--hero-ink-2);margin-top:2px}
   .sync i{width:7px;height:7px;border-radius:50%;background:var(--hero-ink-2);display:inline-block}
   .sync.ok i{background:#6fd3a6}
@@ -290,9 +293,14 @@
         <h1>دفتر ثروتي</h1>
         <div class="sync" id="sync"><i></i><span>جاري التحميل…</span></div>
       </div>
+      <div class="top-btns">
+      <button class="icon-btn" id="refreshBtn" aria-label="تحديث" title="تحديث">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 4v5h-5"/></svg>
+      </button>
       <button class="icon-btn" id="settingsBtn" aria-label="الإعدادات" title="الإعدادات">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
       </button>
+      </div>
     </div>
   </div>
   <div style="height:14px"></div>
@@ -1893,6 +1901,13 @@ function route(){
 window.addEventListener('hashchange', route);
 let rzT; window.addEventListener('resize', () => { clearTimeout(rzT); rzT = setTimeout(render, 150); });
 $('#settingsBtn').onclick = openSettings;
+$('#refreshBtn').onclick = async () => {
+  const b = $('#refreshBtn'); if (b.classList.contains('spin')) return;
+  b.classList.add('spin');
+  clearTimeout(store.timer);
+  try { if (store.dirty.size) await store.flush(); } catch(e){}
+  location.reload();
+};
 // احفظ فورًا قبل إغلاق الصفحة أو إخفائها حتى لا يضيع آخر تعديل
 const flushNow = () => { if (store.dirty.size){ clearTimeout(store.timer); store.flush(); } };
 window.addEventListener('pagehide', flushNow);
