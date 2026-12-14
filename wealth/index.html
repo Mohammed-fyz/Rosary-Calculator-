@@ -1750,6 +1750,24 @@ function renderTasks(){
     save('core'); render(); $('#tadd_' + freq).focus();
   });
 }
+// مهامي اليومية — تُضاف مرة وحدة لكل حساب (ولا تتكرر لو كانت موجودة بنفس الاسم)
+const MY_TASKS = {
+  daily:['صلاة اليوم قضاء', 'قرآن ١٠ صفحات', 'حقيبة المؤمن', 'صلاة الليل', 'قراءة دينية', 'صدقة',
+    'زيارة عاشوراء', 'الزيارة الجامعة', 'مذاكرة', 'محاضرة سيرة أهل البيت', '٣٠ محاضرة دينية', 'ما أذنب'],
+  weekly:['كميل', 'ندبة', 'جعفر', 'توسل', 'مقبرة', 'زمن غيبة']
+};
+function applyMyTasks(){
+  if (core.taskPreset === 'v1') return false;
+  if (core.demo){ core.tasks = []; core.taskLog = {}; }
+  core.tasks = core.tasks || [];
+  const have = new Set(core.tasks.map(t => t.freq + '|' + t.name.trim()));
+  const from = {daily:todayISO(), weekly:weekStart(todayISO())};
+  ['daily', 'weekly'].forEach(freq => MY_TASKS[freq].forEach(name => {
+    if (!have.has(freq + '|' + name)) core.tasks.push({id:uid(), name, freq, from:from[freq], note:''});
+  }));
+  core.taskPreset = 'v1';
+  return true;
+}
 function editTask(id){
   const t = (core.tasks || []).find(x => x.id === id); if (!t) return;
   openSheet({
@@ -1883,6 +1901,7 @@ $('#clearDemo').onclick = () => confirmSheet('سيتم مسح الأرقام ا�
   const old = Object.keys(months);
   await store.wipeAll();
   core = emptyCore(); months = {};
+  applyMyTasks();
   save('core', ...old); render();
 });
 
@@ -1891,6 +1910,7 @@ $('#clearDemo').onclick = () => confirmSheet('سيتم مسح الأرقام ا�
   const loaded = await store.init();
   if (loaded){ core = normalizeCore(loaded.core); months = loaded.months || {}; }
   else { const d = demoData(); core = d.core; months = d.months; }
+  if (applyMyTasks() && !core.demo) save('core');
   setSync(store.mode === 'cloud' ? 'ok' : 'local');
   route();
 })();
