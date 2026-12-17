@@ -235,6 +235,23 @@
   .task .nm{font-weight:600;overflow-wrap:anywhere;cursor:pointer}
   .task.done .nm{text-decoration:line-through;text-decoration-thickness:2px;color:var(--ink-3)}
   .task .meta{font-size:12px;color:var(--ink-3)}
+  .sum-card{border-color:var(--accent);background:linear-gradient(170deg,var(--accent-soft),var(--surface) 70%)}
+  .sum-kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+  .sum-kpis > div{display:grid;gap:2px;background:var(--surface-2);border-radius:12px;padding:10px;min-width:0}
+  .sum-kpis b{font-family:var(--font-display);font-size:20px}
+  .sum-line{margin:10px 0 0;font-size:13.5px;color:var(--ink-2)}
+  .sum-line.good{color:var(--good)} .sum-line.bad{color:var(--bad)}
+  .sum-detail{margin-top:10px}
+  .sum-detail summary,.sum-week summary{cursor:pointer;font-weight:600}
+  .sum-row{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) auto;gap:10px;align-items:center;padding:6px 0;border-top:1px solid var(--line);font-size:13.5px}
+  .sum-row > span:first-child{overflow-wrap:anywhere}
+  .pos{color:var(--good)}
+  .sbar{height:6px;border-radius:3px;background:var(--surface-2);overflow:hidden}
+  .sbar i{display:block;height:100%;background:var(--good);border-radius:3px}
+  .sum-week{border-top:1px solid var(--line);padding:10px 0}
+  .sum-week:first-of-type{border-top:0}
+  .sum-week > summary{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+  .sum-week[open] > summary{margin-bottom:10px}
   .task-add{display:grid;gap:8px;grid-template-columns:minmax(0,1fr) auto auto;margin-top:12px}
   @media (max-width:420px){.task-add{grid-template-columns:minmax(0,1fr) auto}.task-add .btn{grid-column:1 / -1}}
 
@@ -464,7 +481,7 @@ let viewMonth = monthKeyOf(todayISO());
 let tab = 'overview';
 
 function emptyCore(){
-  return {v:1, demo:false, currency:'ر.س', khumsHMonth:1, khumsHDay:1, investments:[], receivables:[], debts:[], tasks:[], taskLog:{},
+  return {v:1, demo:false, currency:'ر.س', khumsHMonth:1, khumsHDay:1, investments:[], receivables:[], debts:[], tasks:[], taskLog:{}, taskWeek:'sun',
           khums:{credit:0, lastKhumsed:0, exempt:[], payments:[], lastSettled:null}};
 }
 function monthDoc(mk){ return months[mk] || (months[mk] = {budget:0, items:[]}); }
@@ -1689,8 +1706,9 @@ function payLaundry(kind, id){
 const WDAYS = ['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
 const TICK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 let taskDay = null;
+var taskMigrated = false;
 function dow(iso){ return isoToUTC(iso).getUTCDay(); }
-function weekStart(iso){ return addDays(iso, -((dow(iso) + 1) % 7)); } // الأسبوع يبدأ السبت
+function weekStart(iso){ return addDays(iso, -dow(iso)); } // الأسبوع يبدأ الأحد
 function tasksOf(freq, day){ return (core.tasks || []).filter(t => t.freq === freq && (!t.from || t.from <= (freq === 'weekly' ? addDays(weekStart(day), 6) : day))); }
 function dayLog(day){ const L = core.taskLog = core.taskLog || {}; return L[day] || (L[day] = {}); }
 function weekLog(day){ const L = core.taskLog = core.taskLog || {}, k = 'w' + weekStart(day); return L[k] || (L[k] = {}); }
@@ -1704,6 +1722,54 @@ function streak(t, day){
   let d = (L[day] || {})[t.id] ? day : addDays(day, -1), n = 0;
   while ((L[d] || {})[t.id] && n < 999){ n++; d = addDays(d, -1); }
   return n;
+}
+function weekSummary(ws){
+  const today = todayISO(), L = core.taskLog || {};
+  const days = Array.from({length:7}, (_, i) => addDays(ws, i)).filter(d => d <= today);
+  let done = 0, total = 0, full = 0, best = null;
+  const per = {};
+  days.forEach(d => {
+    const ts = tasksOf('daily', d), lg = L[d] || {};
+    if (!ts.length) return;
+    const n = ts.filter(t => lg[t.id]).length;
+    done += n; total += ts.length;
+    if (n === ts.length) full++;
+    if (!best || n / ts.length > best.r) best = {d, r:n / ts.length, n, of:ts.length};
+    ts.forEach(t => { const x = per[t.id] = per[t.id] || {t, done:0, of:0}; x.of++; if (lg[t.id]) x.done++; });
+  });
+  const weekly = tasksOf('weekly', ws), wl = L['w' + ws] || {};
+  const wDone = weekly.filter(t => wl[t.id]);
+  const rows = Object.values(per).sort((a, b) => b.done / b.of - a.done / a.of);
+  return {ws, we:addDays(ws, 6), days:days.length, done, total, full, best, rows, weekly, wDone,
+          missedW:weekly.filter(t => !wl[t.id]), pct:total ? Math.round(done / total * 100) : 0};
+}
+function summaryHTML(S){
+  const bar = (r) => `<span class="sbar"><i style="width:${Math.round(r * 100)}%"></i></span>`;
+  const strong = S.rows.filter(x => x.done === x.of && x.of > 0).map(x => esc(x.t.name));
+  const weak = S.rows.filter(x => x.done / x.of < .5).sort((a, b) => a.done / a.of - b.done / b.of).slice(0, 4);
+  return `
+    <div class="sum-kpis">
+      <div><span class="label">المهام اليومية</span><b>${S.total ? `<span class="num">${S.pct}%</span>` : '—'}</b><span class="small muted"><span class="num">${S.done}</span> من <span class="num">${S.total}</span></span></div>
+      <div><span class="label">الأسبوعية</span><b><span class="num">${S.wDone.length}</span> / <span class="num">${S.weekly.length}</span></b><span class="small muted">${S.weekly.length && S.wDone.length === S.weekly.length ? 'كلها ✓' : 'أنجزت'}</span></div>
+      <div><span class="label">أيام كاملة</span><b><span class="num">${S.full}</span> / <span class="num">${S.days}</span></b><span class="small muted">${S.best && S.best.r > 0 ? 'أفضل يوم: ' + WDAYS[dow(S.best.d)] : '—'}</span></div>
+    </div>
+    ${strong.length ? `<p class="sum-line good">👏 ما فوّتها ولا يوم: ${strong.join('، ')}</p>` : ''}
+    ${weak.length ? `<p class="sum-line bad">تحتاج اهتمام: ${weak.map(x => `${esc(x.t.name)} (<span class="num">${x.done}/${x.of}</span>)`).join('، ')}</p>` : ''}
+    ${S.missedW.length ? `<p class="sum-line">فاتتك من الأسبوعية: ${S.missedW.map(t => esc(t.name)).join('، ')}</p>` : ''}
+    <details class="sum-detail"><summary>تفاصيل كل مهمة</summary>
+      ${S.rows.map(x => `<div class="sum-row"><span>${esc(x.t.name)}</span>${bar(x.done / x.of)}<span class="num small">${x.done}/${x.of}</span></div>`).join('')}
+      ${S.weekly.map(t => `<div class="sum-row"><span>${esc(t.name)}</span><span class="small ${S.wDone.includes(t) ? 'pos' : 'muted'}">${S.wDone.includes(t) ? '✓ ' + WDAYS[dow((core.taskLog['w' + S.ws] || {})[t.id])] : 'ما انسوت'}</span><span></span></div>`).join('')}
+    </details>`;
+}
+function pastWeeks(){
+  const ts = core.tasks || [];
+  if (!ts.length) return [];
+  const first = weekStart(ts.reduce((m, t) => (t.from && t.from < m ? t.from : m), todayISO()));
+  const out = [];
+  for (let w = addDays(weekStart(todayISO()), -7); w >= first && out.length < 26; w = addDays(w, -7)){
+    const S = weekSummary(w); if (S.total || S.weekly.length) out.push(w);
+  }
+  return out;
 }
 function renderTasks(){
   const v = $('#view-tasks'), today = todayISO();
@@ -1725,7 +1791,14 @@ function renderTasks(){
       <div style="min-width:0"><div class="nm" data-tedit="${t.id}">${esc(t.name)}</div>${meta ? `<div class="meta">${meta}</div>` : ''}</div>
       <button class="btn sm ghost" data-tedit="${t.id}" aria-label="تعديل">تعديل</button>
     </div>`;
+  const lastWs = addDays(weekStart(today), -7), weeks = pastWeeks();
+  const sundayCard = dow(today) === 0 && weeks[0] === lastWs ? (() => { const S = weekSummary(lastWs); return `
+    <div class="panel sum-card">
+      <div class="panel-head"><h2>ملخص أسبوعك الماضي</h2><span class="small muted">${fmtDate(S.ws)} – ${fmtDate(S.we)}</span></div>
+      ${summaryHTML(S)}
+    </div>`; })() : '';
   v.innerHTML = `
+    ${sundayCard}
     <div class="panel">
       <div class="panel-head">
         <div class="month-nav">
@@ -1761,6 +1834,14 @@ function renderTasks(){
           <button class="btn primary" type="submit">+ أضف</button>
         </form>
       </div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2>ملخصات الأسابيع</h2><span class="small muted">ينزل ملخص كل أسبوع يوم الأحد</span></div>
+      ${weeks.length ? weeks.map((w, i) => { const S = weekSummary(w); return `
+        <details class="sum-week"${i === 0 && !sundayCard ? ' open' : ''}>
+          <summary><span>${fmtDate(S.ws)} – ${fmtDate(S.we)}</span><span class="small">${S.total ? `<span class="num">${S.pct}%</span>` : '—'} يومي · <span class="num">${S.wDone.length}/${S.weekly.length}</span> أسبوعي</span></summary>
+          ${summaryHTML(S)}
+        </details>`; }).join('') : '<div class="empty">أول ملخص بينزل يوم الأحد الجاي بعد ما يخلص أول أسبوع.</div>'}
     </div>`;
 
   $('#tPrev').onclick = () => { taskDay = addDays(day, -1); render(); };
@@ -1905,6 +1986,21 @@ function normalizeCore(c){
   if (!Array.isArray(o.receivables)) o.receivables = [];
   if (!Array.isArray(o.tasks)) o.tasks = [];
   if (!o.taskLog || typeof o.taskLog !== 'object') o.taskLog = {};
+  if (c.taskWeek !== 'sun'){
+    const L = o.taskLog, nw = {};
+    Object.keys(L).filter(k => k[0] === 'w').forEach(k => {
+      Object.entries(L[k] || {}).forEach(([id, d]) => {
+        const dd = typeof d === 'string' ? d : k.slice(1), nk = 'w' + weekStart(dd);
+        (nw[nk] = nw[nk] || {})[id] = dd;
+      });
+      delete L[k];
+      taskMigrated = true;
+    });
+    Object.assign(L, nw);
+    // المهام الأسبوعية كانت تبدأ من السبت، صارت من الأحد اللي بعده
+    o.tasks.forEach(t => { if (t.freq === 'weekly' && t.from && dow(t.from) === 6){ t.from = addDays(t.from, 1); taskMigrated = true; } });
+    o.taskWeek = 'sun';
+  }
   o.laundry = o.laundry || {};
   ['owed', 'owes'].forEach(k => { if (!Array.isArray(o.laundry[k])) o.laundry[k] = []; o.laundry[k].forEach(x => { if (!Array.isArray(x.payments)) x.payments = []; }); });
   o.receivables.forEach(r => { if (!Array.isArray(r.payments)) r.payments = []; });
@@ -1958,7 +2054,7 @@ $('#clearDemo').onclick = () => confirmSheet('سيتم مسح الأرقام ا�
   const loaded = await store.init();
   if (loaded){ core = normalizeCore(loaded.core); months = loaded.months || {}; }
   else { const d = demoData(); core = d.core; months = d.months; }
-  if (applyMyTasks() && !core.demo) save('core');
+  if ((applyMyTasks() || taskMigrated) && !core.demo) save('core');
   setSync(store.mode === 'cloud' ? 'ok' : 'local');
   route();
 })();
