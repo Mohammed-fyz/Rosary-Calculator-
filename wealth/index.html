@@ -218,6 +218,8 @@
   .inv-grid .dist{background:var(--accent-soft)}
 
   /* ===== مهامي ===== */
+  .wday.off{background:var(--surface-2);border-style:dashed}
+  .wday .offtag{font-size:10.5px;font-weight:700;color:var(--ink-3);line-height:4px}
   .week-strip{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
   .wday{display:grid;justify-items:center;gap:3px;padding:8px 2px;border-radius:12px;border:1px solid var(--line);background:var(--surface);font-size:12px;color:var(--ink-2)}
   .wday b{font-size:16px;color:var(--ink);font-family:var(--font-display)}
@@ -481,7 +483,7 @@ let viewMonth = monthKeyOf(todayISO());
 let tab = 'overview';
 
 function emptyCore(){
-  return {v:1, demo:false, currency:'ر.س', khumsHMonth:1, khumsHDay:1, investments:[], receivables:[], debts:[], tasks:[], taskLog:{}, taskWeek:'sun',
+  return {v:1, demo:false, currency:'ر.س', khumsHMonth:1, khumsHDay:1, investments:[], receivables:[], debts:[], tasks:[], taskLog:{}, taskOff:{}, taskWeek:'sun',
           khums:{credit:0, lastKhumsed:0, exempt:[], payments:[], lastSettled:null}};
 }
 function monthDoc(mk){ return months[mk] || (months[mk] = {budget:0, items:[]}); }
@@ -1712,23 +1714,31 @@ function weekStart(iso){ return addDays(iso, -dow(iso)); } // الأسبوع ي�
 function tasksOf(freq, day){ return (core.tasks || []).filter(t => t.freq === freq && (!t.from || t.from <= (freq === 'weekly' ? addDays(weekStart(day), 6) : day))); }
 function dayLog(day){ const L = core.taskLog = core.taskLog || {}; return L[day] || (L[day] = {}); }
 function weekLog(day){ const L = core.taskLog = core.taskLog || {}, k = 'w' + weekStart(day); return L[k] || (L[k] = {}); }
+function isOff(day){ return !!(core.taskOff || {})[day]; }
 function dayRatio(day){
+  if (isOff(day)) return null;
   const ts = tasksOf('daily', day); if (!ts.length) return null;
   const lg = (core.taskLog || {})[day] || {};
   return ts.filter(t => lg[t.id]).length / ts.length;
 }
 function streak(t, day){
   const L = core.taskLog || {};
-  let d = (L[day] || {})[t.id] ? day : addDays(day, -1), n = 0;
-  while ((L[d] || {})[t.id] && n < 999){ n++; d = addDays(d, -1); }
+  // أيام الأوف ما تقطع التواصل
+  let d = (L[day] || {})[t.id] ? day : addDays(day, -1), n = 0, guard = 0;
+  while (guard++ < 2000){
+    if (isOff(d) && !(L[d] || {})[t.id]){ d = addDays(d, -1); continue; }
+    if (!(L[d] || {})[t.id]) break;
+    n++; d = addDays(d, -1);
+  }
   return n;
 }
 function weekSummary(ws){
   const today = todayISO(), L = core.taskLog || {};
   const days = Array.from({length:7}, (_, i) => addDays(ws, i)).filter(d => d <= today);
-  let done = 0, total = 0, full = 0, best = null;
+  let done = 0, total = 0, full = 0, best = null, off = 0;
   const per = {};
   days.forEach(d => {
+    if (isOff(d)){ off++; return; }
     const ts = tasksOf('daily', d), lg = L[d] || {};
     if (!ts.length) return;
     const n = ts.filter(t => lg[t.id]).length;
@@ -1740,7 +1750,7 @@ function weekSummary(ws){
   const weekly = tasksOf('weekly', ws), wl = L['w' + ws] || {};
   const wDone = weekly.filter(t => wl[t.id]);
   const rows = Object.values(per).sort((a, b) => b.done / b.of - a.done / a.of);
-  return {ws, we:addDays(ws, 6), days:days.length, done, total, full, best, rows, weekly, wDone,
+  return {ws, we:addDays(ws, 6), days:days.length - off, off, done, total, full, best, rows, weekly, wDone,
           missedW:weekly.filter(t => !wl[t.id]), pct:total ? Math.round(done / total * 100) : 0};
 }
 function summaryHTML(S){
@@ -1753,6 +1763,7 @@ function summaryHTML(S){
       <div><span class="label">الأسبوعية</span><b><span class="num">${S.wDone.length}</span> / <span class="num">${S.weekly.length}</span></b><span class="small muted">${S.weekly.length && S.wDone.length === S.weekly.length ? 'كلها ✓' : 'أنجزت'}</span></div>
       <div><span class="label">أيام كاملة</span><b><span class="num">${S.full}</span> / <span class="num">${S.days}</span></b><span class="small muted">${S.best && S.best.r > 0 ? 'أفضل يوم: ' + WDAYS[dow(S.best.d)] : '—'}</span></div>
     </div>
+    ${S.off ? `<p class="sum-line">🌙 أيام أوف: <span class="num">${S.off}</span>، ما انحسبت في الملخص</p>` : ''}
     ${strong.length ? `<p class="sum-line good">👏 ما فوّتها ولا يوم: ${strong.join('، ')}</p>` : ''}
     ${weak.length ? `<p class="sum-line bad">تحتاج اهتمام: ${weak.map(x => `${esc(x.t.name)} (<span class="num">${x.done}/${x.of}</span>)`).join('، ')}</p>` : ''}
     ${S.missedW.length ? `<p class="sum-line">فاتتك من الأسبوعية: ${S.missedW.map(t => esc(t.name)).join('، ')}</p>` : ''}
@@ -1779,12 +1790,13 @@ function renderTasks(){
   const dl = (core.taskLog || {})[day] || {}, wl = (core.taskLog || {})['w' + ws] || {};
   const doneD = daily.filter(t => dl[t.id]).length, doneW = weekly.filter(t => wl[t.id]).length;
   const pct = daily.length ? Math.round(doneD / daily.length * 100) : 0;
-  const isToday = day === today, future = day > today;
+  const isToday = day === today, future = day > today, off = isOff(day);
   const strip = Array.from({length:7}, (_, i) => {
     const d = addDays(ws, i), r = dayRatio(d);
-    return `<button class="wday${d === day ? ' sel' : ''}${d === today ? ' today' : ''}${d > today ? ' future' : ''}" data-tday="${d}" aria-label="${WDAYS[dow(d)]} ${fmtDate(d)}">
+    const o = isOff(d);
+    return `<button class="wday${d === day ? ' sel' : ''}${d === today ? ' today' : ''}${d > today ? ' future' : ''}${o ? ' off' : ''}" data-tday="${d}" aria-label="${WDAYS[dow(d)]} ${fmtDate(d)}${o ? ' — يوم أوف' : ''}">
       <span>${WDAYS[dow(d)].replace('ال', '')}</span><b class="num">${+d.slice(8)}</b>
-      <span class="bar"><i style="width:${r == null || d > today ? 0 : Math.round(r * 100)}%"></i></span></button>`;
+      ${o ? '<span class="offtag">أوف</span>' : `<span class="bar"><i style="width:${r == null || d > today ? 0 : Math.round(r * 100)}%"></i></span>`}</button>`;
   }).join('');
   const row = (t, done, meta) => `<div class="task${done ? ' done' : ''}">
       <button class="tick" data-tick="${t.id}" aria-pressed="${done}" aria-label="${done ? 'إلغاء الشطب' : 'شطب'}: ${esc(t.name)}">${TICK}</button>
@@ -1806,19 +1818,23 @@ function renderTasks(){
           <h2 style="min-width:150px">${WDAYS[dow(day)]} ${fmtDate(day)}</h2>
           <button class="btn sm" id="tPrev" aria-label="اليوم السابق">‹</button>
         </div>
-        ${isToday ? '<span class="chip good">اليوم</span>' : '<button class="btn sm ghost" id="tToday">العودة لليوم</button>'}
+        <div class="row-btns">
+          ${isToday ? '<span class="chip good">اليوم</span>' : '<button class="btn sm ghost" id="tToday">العودة لليوم</button>'}
+          <button class="btn sm${off ? ' primary' : ''}" id="tOff" aria-pressed="${off}">🌙 ${off ? 'يوم أوف ✓' : 'خلّه يوم أوف'}</button>
+        </div>
       </div>
       <div class="week-strip">${strip}</div>
+      ${off ? '<p class="note" style="margin:10px 0 0">هذا يوم أوف: المهام اليومية ما تنحسب فيه ولا تأثر على الملخص الأسبوعي، ولا تقطع التواصل. تقدر تشطب لو حبيت بس ما بتنحسب.</p>' : ''}
     </div>
     <div class="stats">
-      <div class="stat"><span class="label">مهام ${isToday ? 'اليوم' : 'هذا اليوم'}</span><b><span class="num">${doneD}</span> من <span class="num">${daily.length}</span></b>
+      <div class="stat"><span class="label">مهام ${isToday ? 'اليوم' : 'هذا اليوم'}</span><b>${off ? '🌙 أوف' : `<span class="num">${doneD}</span> من <span class="num">${daily.length}</span>`}</b>
         <div class="meter"><div style="width:${pct}%;background:var(--good)"></div></div></div>
       <div class="stat"><span class="label">مهام الأسبوع</span><b><span class="num">${doneW}</span> من <span class="num">${weekly.length}</span></b>
         <div class="meter"><div style="width:${weekly.length ? Math.round(doneW / weekly.length * 100) : 0}%;background:var(--good)"></div></div></div>
     </div>
     <div class="grid2">
       <div class="panel">
-        <div class="panel-head"><h2>المهام اليومية</h2>${daily.length && doneD === daily.length ? '<span class="chip good">✓ خلّصت كل مهام اليوم</span>' : ''}</div>
+        <div class="panel-head"><h2>المهام اليومية</h2>${off ? '<span class="chip">🌙 يوم أوف</span>' : ''}${!off && daily.length && doneD === daily.length ? '<span class="chip good">✓ خلّصت كل مهام اليوم</span>' : ''}</div>
         <div>${daily.length ? daily.map(t => { const st = streak(t, day); return row(t, !!dl[t.id], st > 1 ? `متواصل ${st} أيام` : ''); }).join('') : '<div class="empty">أضف المهام اللي تبغى تسويها كل يوم.</div>'}</div>
         ${future ? '<p class="note" style="margin:8px 0 0">هذا يوم جاي، تقدر تشطب لما يجي.</p>' : ''}
         <form class="task-add" data-tadd="daily" autocomplete="off">
@@ -1839,7 +1855,7 @@ function renderTasks(){
       <div class="panel-head"><h2>ملخصات الأسابيع</h2><span class="small muted">ينزل ملخص كل أسبوع يوم الأحد</span></div>
       ${weeks.length ? weeks.map((w, i) => { const S = weekSummary(w); return `
         <details class="sum-week"${i === 0 && !sundayCard ? ' open' : ''}>
-          <summary><span>${fmtDate(S.ws)} – ${fmtDate(S.we)}</span><span class="small">${S.total ? `<span class="num">${S.pct}%</span>` : '—'} يومي · <span class="num">${S.wDone.length}/${S.weekly.length}</span> أسبوعي</span></summary>
+          <summary><span>${fmtDate(S.ws)} – ${fmtDate(S.we)}</span><span class="small">${S.total ? `<span class="num">${S.pct}%</span>` : '—'} يومي · <span class="num">${S.wDone.length}/${S.weekly.length}</span> أسبوعي${S.off ? ` · <span class="num">${S.off}</span> أوف` : ''}</span></summary>
           ${summaryHTML(S)}
         </details>`; }).join('') : '<div class="empty">أول ملخص بينزل يوم الأحد الجاي بعد ما يخلص أول أسبوع.</div>'}
     </div>`;
@@ -1847,6 +1863,12 @@ function renderTasks(){
   $('#tPrev').onclick = () => { taskDay = addDays(day, -1); render(); };
   $('#tNext').onclick = () => { taskDay = addDays(day, 1); render(); };
   if ($('#tToday')) $('#tToday').onclick = () => { taskDay = today; render(); };
+  $('#tOff').onclick = () => {
+    const O = core.taskOff = core.taskOff || {};
+    if (O[day]) delete O[day]; else O[day] = true;
+    save('core'); render();
+    toast(O[day] ? 'صار ' + WDAYS[dow(day)] + ' يوم أوف' : 'رجع يوم عادي');
+  };
   v.querySelectorAll('[data-tday]').forEach(b => b.onclick = () => { taskDay = b.dataset.tday; render(); });
   v.querySelectorAll('[data-tick]').forEach(b => b.onclick = () => {
     if (future){ toast('ما تقدر تشطب يوم ما جا'); return; }
@@ -1986,6 +2008,7 @@ function normalizeCore(c){
   if (!Array.isArray(o.receivables)) o.receivables = [];
   if (!Array.isArray(o.tasks)) o.tasks = [];
   if (!o.taskLog || typeof o.taskLog !== 'object') o.taskLog = {};
+  if (!o.taskOff || typeof o.taskOff !== 'object') o.taskOff = {};
   if (c.taskWeek !== 'sun'){
     const L = o.taskLog, nw = {};
     Object.keys(L).filter(k => k[0] === 'w').forEach(k => {
