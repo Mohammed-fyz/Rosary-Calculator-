@@ -1626,13 +1626,13 @@ function renderLaundry(){
           </div>
           <div class="meter"><div style="width:${pc}%"></div></div>
           <div class="debt-meta"><span>${K.paidWord} ${money(paid)} من ${money(orig)} (<span class="num">${Math.round(pc)}%</span>)</span></div>
-          <div class="row-btns">${done ? '' : `<button class="btn sm primary" data-l-pay="${kind}|${x.id}">${K.act}</button>`}<button class="btn sm" data-l-edit="${kind}|${x.id}">تعديل</button></div>
+          <div class="row-btns">${done ? '' : `<button class="btn sm primary" data-l-pay="${kind}|${x.id}">${K.act}</button>`}<button class="btn sm" data-l-more="${kind}|${x.id}">+ ضيف على الدين</button><button class="btn sm" data-l-edit="${kind}|${x.id}">تعديل</button></div>
         </div>`; }).join('') : `<div class="empty">${K.empty}</div>`}</div>
       ${log.length ? `<h3 class="label" style="margin:16px 0 4px">السجل</h3><div class="list">${log.map(p => `
         <button class="item" data-l-log="${kind}|${p.x.id}|${p.id}">
           <span class="t">${esc(p.x.name)}</span>
-          <span class="s">${fmtDate(p.date)}${p.note ? ' · ' + esc(p.note) : ''}</span>
-          <span class="amt">${money(p.amount)}</span></button>`).join('')}</div>` : ''}
+          <span class="s">${p.add ? 'إضافة على الدين · ' : ''}${fmtDate(p.date)}${p.note ? ' · ' + esc(p.note) : ''}</span>
+          <span class="amt"${p.add ? ' style="color:var(--warn)"' : ''}>${p.add ? '+ ' : ''}${money(p.amount)}</span></button>`).join('')}</div>` : ''}
     </div>`;
   };
   v.innerHTML = `
@@ -1650,16 +1650,22 @@ function renderLaundry(){
   v.querySelectorAll('[data-l-add]').forEach(b => b.onclick = () => editLaundry(b.dataset.lAdd, null));
   v.querySelectorAll('[data-l-edit]').forEach(b => b.onclick = () => { const [k, id] = b.dataset.lEdit.split('|'); editLaundry(k, id); });
   v.querySelectorAll('[data-l-pay]').forEach(b => b.onclick = () => { const [k, id] = b.dataset.lPay.split('|'); payLaundry(k, id); });
+  v.querySelectorAll('[data-l-more]').forEach(b => b.onclick = () => { const [k, id] = b.dataset.lMore.split('|'); addToLaundry(k, id); });
   v.querySelectorAll('[data-l-log]').forEach(b => b.onclick = () => {
     const [k, xid, pid] = b.dataset.lLog.split('|');
     const x = laundry()[k].find(y => y.id === xid); if (!x) return;
     const p = (x.payments || []).find(y => y.id === pid); if (!p) return;
     openSheet({
-      title:'دفعة', note:`${esc(x.name)} — ${money(p.amount)} بتاريخ ${fmtDate(p.date)}<br>حذفها يرجّع المبلغ للباقي.`,
+      title:p.add ? 'إضافة على الدين' : 'دفعة', note:`${esc(x.name)} — ${money(p.amount)} بتاريخ ${fmtDate(p.date)}<br>${p.add ? 'حذفها ينقّص المبلغ من الدين.' : 'حذفها يرجّع المبلغ للباقي.'}`,
       fields:[{id:'note', label:'ملاحظة', type:'text', value:p.note}],
       onSave:v2 => { p.note = v2.note; save('core'); },
-      deleteLabel:'حذف الدفعة',
-      onDelete:() => { x.payments = x.payments.filter(y => y !== p); x.amount = r2(x.amount + p.amount); save('core'); closeSheet(); render(); }
+      deleteLabel:p.add ? 'حذف الإضافة' : 'حذف الدفعة',
+      onDelete:() => {
+        x.payments = x.payments.filter(y => y !== p);
+        if (p.add){ x.amount = r2(Math.max(0, x.amount - p.amount)); x.original = r2(Math.max(0, (x.original || 0) - p.amount)); }
+        else x.amount = r2(x.amount + p.amount);
+        save('core'); closeSheet(); render();
+      }
     });
   });
 }
@@ -1676,7 +1682,7 @@ function editLaundry(kind, id){
       {id:'note', label:'ملاحظة', type:'text', value:x?.note}
     ],
     onSave:v2 => {
-      const paid = x ? sum(x.payments || [], p => p.amount) : 0;
+      const paid = x ? sum((x.payments || []).filter(p => !p.add), p => p.amount) : 0;
       if (!v2.original || v2.original < v2.amount + paid) v2.original = r2(v2.amount + paid);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(v2.dueDate)) v2.dueDate = '';
       if (x) Object.assign(x, v2); else list.push({id:uid(), payments:[], ...v2});
@@ -1684,6 +1690,23 @@ function editLaundry(kind, id){
     },
     onDelete: x ? () => { laundry()[kind] = list.filter(y => y !== x); save('core'); closeSheet(); render(); } : null,
     deleteConfirm:'حذف الدين يمسحه مع سجله. متأكد؟'
+  });
+}
+function addToLaundry(kind, id){
+  const K = LKIND[kind], x = laundry()[kind].find(y => y.id === id); if (!x) return;
+  openSheet({
+    title:`ضيف على الدين: ${x.name}`,
+    note:`الباقي الحين: <b>${money(x.amount)}</b> — المبلغ اللي تضيفه ينزاد على الباقي وعلى المبلغ الأصلي.`,
+    fields:[moneyField('amount', 'المبلغ المضاف', ''), {id:'date', label:'التاريخ', type:'date', value:todayISO()}, {id:'note', label:'ملاحظة', type:'text', placeholder:'مثلًا: غسيل شهر ديسمبر'}],
+    onSave:v2 => {
+      if (!v2.amount || v2.amount <= 0) return 'اكتب المبلغ.';
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(v2.date) ? v2.date : todayISO();
+      x.original = r2((+x.original || +x.amount || 0) + v2.amount);
+      x.amount = r2((+x.amount || 0) + v2.amount);
+      (x.payments = x.payments || []).push({id:uid(), date, amount:v2.amount, note:v2.note, add:true});
+      save('core');
+      toast(`تم — صار الباقي ${plain(x.amount)}`);
+    }
   });
 }
 function payLaundry(kind, id){
