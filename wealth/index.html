@@ -10,6 +10,8 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Readex+Pro:wght@500;600;700&display=swap">
 <script>
+  // الصفحة قد تنعرض داخل مستند آخر، فنثبّت الاتجاه واللغة على الجذر نفسه
+  document.documentElement.setAttribute('dir', 'rtl'); document.documentElement.setAttribute('lang', 'ar');
   (function(){ var l = 'soft'; try { l = localStorage.getItem('wealth-look') || 'soft'; } catch(e){}
     if (l !== 'auto') document.documentElement.setAttribute('data-look', l); })();
 </script>
@@ -80,7 +82,7 @@
   }
   *{box-sizing:border-box}
   [hidden]{display:none!important}
-  html,body{margin:0}
+  html,body{margin:0;direction:rtl}
   body{
     background:var(--bg); color:var(--ink);
     font-family:var(--font-body); font-size:15px; line-height:1.55;
