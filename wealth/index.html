@@ -220,6 +220,10 @@
   /* ===== مهامي ===== */
   .wday.off{background:var(--surface-2);border-style:dashed}
   .wday .offtag{font-size:10.5px;font-weight:700;color:var(--ink-3);line-height:4px}
+  .tmpdot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--brass);vertical-align:super;margin-inline-start:2px}
+  .linkish{background:none;border:0;padding:0;color:var(--accent);font-weight:600;text-decoration:underline;text-underline-offset:3px}
+  .tmp-add{grid-template-columns:minmax(0,1fr) auto auto}
+  @media (max-width:420px){.tmp-add{grid-template-columns:minmax(0,1fr) auto}.tmp-add input[type=date]{grid-column:2}.tmp-add .btn{grid-column:1 / -1}}
   .week-strip{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
   .wday{display:grid;justify-items:center;gap:3px;padding:8px 2px;border-radius:12px;border:1px solid var(--line);background:var(--surface);font-size:12px;color:var(--ink-2)}
   .wday b{font-size:16px;color:var(--ink);font-family:var(--font-display)}
@@ -1734,7 +1738,11 @@ let taskDay = null;
 var taskMigrated = false;
 function dow(iso){ return isoToUTC(iso).getUTCDay(); }
 function weekStart(iso){ return addDays(iso, -dow(iso)); } // الأسبوع يبدأ الأحد
-function tasksOf(freq, day){ return (core.tasks || []).filter(t => t.freq === freq && (!t.from || t.from <= (freq === 'weekly' ? addDays(weekStart(day), 6) : day))); }
+function tasksOf(freq, day){
+  // المهام المؤقتة (once) تنحسب مع اليومية في يومها بس
+  return (core.tasks || []).filter(t => t.freq === 'once' ? freq === 'daily' && t.date === day
+    : t.freq === freq && (!t.from || t.from <= (freq === 'weekly' ? addDays(weekStart(day), 6) : day)));
+}
 function dayLog(day){ const L = core.taskLog = core.taskLog || {}; return L[day] || (L[day] = {}); }
 function weekLog(day){ const L = core.taskLog = core.taskLog || {}, k = 'w' + weekStart(day); return L[k] || (L[k] = {}); }
 function isOff(day){ return !!(core.taskOff || {})[day]; }
@@ -1778,7 +1786,7 @@ function weekSummary(ws){
 }
 function summaryHTML(S){
   const bar = (r) => `<span class="sbar"><i style="width:${Math.round(r * 100)}%"></i></span>`;
-  const strong = S.rows.filter(x => x.done === x.of && x.of > 0).map(x => esc(x.t.name));
+  const strong = S.rows.filter(x => x.t.freq !== 'once' && x.done === x.of && x.of > 0).map(x => esc(x.t.name));
   const weak = S.rows.filter(x => x.done / x.of < .5).sort((a, b) => a.done / a.of - b.done / b.of).slice(0, 4);
   return `
     <div class="sum-kpis">
@@ -1810,15 +1818,17 @@ function renderTasks(){
   if (!taskDay) taskDay = today;
   const day = taskDay, ws = weekStart(day);
   const daily = tasksOf('daily', day), weekly = tasksOf('weekly', day);
+  const regular = daily.filter(t => t.freq !== 'once'), temp = daily.filter(t => t.freq === 'once');
+  const upcoming = (core.tasks || []).filter(t => t.freq === 'once' && t.date > today && t.date !== day).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 6);
   const dl = (core.taskLog || {})[day] || {}, wl = (core.taskLog || {})['w' + ws] || {};
   const doneD = daily.filter(t => dl[t.id]).length, doneW = weekly.filter(t => wl[t.id]).length;
   const pct = daily.length ? Math.round(doneD / daily.length * 100) : 0;
   const isToday = day === today, future = day > today, off = isOff(day);
   const strip = Array.from({length:7}, (_, i) => {
     const d = addDays(ws, i), r = dayRatio(d);
-    const o = isOff(d);
+    const o = isOff(d), tmp = (core.tasks || []).some(t => t.freq === 'once' && t.date === d);
     return `<button class="wday${d === day ? ' sel' : ''}${d === today ? ' today' : ''}${d > today ? ' future' : ''}${o ? ' off' : ''}" data-tday="${d}" aria-label="${WDAYS[dow(d)]} ${fmtDate(d)}${o ? ' — يوم أوف' : ''}">
-      <span>${WDAYS[dow(d)].replace('ال', '')}</span><b class="num">${+d.slice(8)}</b>
+      <span>${WDAYS[dow(d)].replace('ال', '')}</span><b class="num">${+d.slice(8)}${tmp ? '<i class="tmpdot" title="فيه مهام مؤقتة"></i>' : ''}</b>
       ${o ? '<span class="offtag">أوف</span>' : `<span class="bar"><i style="width:${r == null || d > today ? 0 : Math.round(r * 100)}%"></i></span>`}</button>`;
   }).join('');
   const row = (t, done, meta) => `<div class="task${done ? ' done' : ''}">
@@ -1858,10 +1868,20 @@ function renderTasks(){
     <div class="grid2">
       <div class="panel">
         <div class="panel-head"><h2>المهام اليومية</h2>${off ? '<span class="chip">🌙 يوم أوف</span>' : ''}${!off && daily.length && doneD === daily.length ? '<span class="chip good">✓ خلّصت كل مهام اليوم</span>' : ''}</div>
-        <div>${daily.length ? daily.map(t => { const st = streak(t, day); return row(t, !!dl[t.id], st > 1 ? `متواصل ${st} أيام` : ''); }).join('') : '<div class="empty">أضف المهام اللي تبغى تسويها كل يوم.</div>'}</div>
+        <div>${regular.length ? regular.map(t => { const st = streak(t, day); return row(t, !!dl[t.id], st > 1 ? `متواصل ${st} أيام` : ''); }).join('') : '<div class="empty">أضف المهام اللي تبغى تسويها كل يوم.</div>'}</div>
         ${future ? '<p class="note" style="margin:8px 0 0">هذا يوم جاي، تقدر تشطب لما يجي.</p>' : ''}
         <form class="task-add" data-tadd="daily" autocomplete="off">
           <input type="text" id="tadd_daily" placeholder="مهمة يومية جديدة، مثلًا: ورد الصباح" aria-label="مهمة يومية جديدة">
+          <button class="btn primary" type="submit">+ أضف</button>
+        </form>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h2>مهام مؤقتة</h2><span class="small muted">ليوم ${WDAYS[dow(day)]} ${fmtDate(day)} بس</span></div>
+        <div>${temp.length ? temp.map(t => row(t, !!dl[t.id], t.note ? esc(t.note) : 'مؤقتة، لهذا اليوم بس')).join('') : '<div class="empty">ما فيه مهام مؤقتة لهذا اليوم. أضف مهمة تبغاها ليوم معيّن بس، وما بتتكرر.</div>'}</div>
+        ${upcoming.length ? `<p class="note" style="margin:10px 0 0">جاية: ${upcoming.map(t => `<button class="linkish" data-tday="${t.date}">${esc(t.name)} (${WDAYS[dow(t.date)]} ${+t.date.slice(8)})</button>`).join('، ')}</p>` : ''}
+        <form class="task-add tmp-add" id="tmpAdd" autocomplete="off">
+          <input type="text" id="tadd_once" placeholder="مهمة مؤقتة، مثلًا: موعد المستشفى" aria-label="مهمة مؤقتة جديدة">
+          <input type="date" id="tadd_once_date" value="${day}" aria-label="يوم المهمة">
           <button class="btn primary" type="submit">+ أضف</button>
         </form>
       </div>
@@ -1901,6 +1921,16 @@ function renderTasks(){
     save('core'); render();
   });
   v.querySelectorAll('[data-tedit]').forEach(b => b.onclick = () => editTask(b.dataset.tedit));
+  $('#tmpAdd').onsubmit = e => {
+    e.preventDefault();
+    const inp = $('#tadd_once'), name = inp.value.trim(), dv = $('#tadd_once_date').value;
+    if (!name){ inp.focus(); return; }
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(dv) ? dv : day;
+    (core.tasks = core.tasks || []).push({id:uid(), name, freq:'once', date, from:date, note:''});
+    save('core');
+    if (date !== day){ taskDay = date; toast(`انضافت ليوم ${WDAYS[dow(date)]} ${fmtDate(date)}`); }
+    render(); $('#tadd_once').focus();
+  };
   v.querySelectorAll('[data-tadd]').forEach(f => f.onsubmit = e => {
     e.preventDefault();
     const freq = f.dataset.tadd, inp = $('#tadd_' + freq), name = inp.value.trim();
@@ -1933,10 +1963,20 @@ function editTask(id){
     title:'تعديل مهمة',
     fields:[
       {id:'name', label:'المهمة', type:'text', value:t.name, required:true},
-      {id:'freq', label:'التكرار', type:'select', options:[['daily', 'يومية'], ['weekly', 'أسبوعية']], value:t.freq},
+      {id:'freq', label:'التكرار', type:'select', options:[['daily', 'يومية'], ['weekly', 'أسبوعية'], ['once', 'مؤقتة (يوم واحد)']], value:t.freq},
+      {id:'date', label:'يوم المهمة المؤقتة', type:'date', value:t.date || taskDay || todayISO(), hint:'يُستخدم بس إذا كانت المهمة مؤقتة.'},
       {id:'note', label:'ملاحظة', type:'text', value:t.note}
     ],
-    onSave:v2 => { Object.assign(t, v2); save('core'); },
+    onSave:v2 => {
+      if (v2.freq === 'once'){
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(v2.date)) return 'اختار يوم المهمة.';
+        v2.from = v2.date;
+      } else {
+        if (t.freq === 'once') v2.from = v2.freq === 'weekly' ? weekStart(todayISO()) : todayISO();
+        delete v2.date; delete t.date;
+      }
+      Object.assign(t, v2); save('core');
+    },
     deleteConfirm:'حذف المهمة يشيلها من القائمة. متأكد؟',
     onDelete:() => { core.tasks = core.tasks.filter(x => x !== t); save('core'); closeSheet(); render(); }
   });
