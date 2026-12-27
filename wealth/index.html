@@ -270,6 +270,7 @@
   .quick{display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr))}
   .quick .full{grid-column:1 / -1}
   @media (min-width:860px){.quick{grid-template-columns:1.1fr 1.3fr 1fr 1.6fr auto}.quick .full{grid-column:auto}}
+  .warn-bar{border:1px solid var(--brass)}
   .stats{display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr))}
   @media (min-width:860px){.stats{grid-template-columns:repeat(4,minmax(0,1fr))}}
   .stat{background:var(--surface-2);border-radius:12px;padding:10px 12px;min-width:0}
@@ -372,6 +373,10 @@
   <div id="demoBar" class="demo-bar" hidden style="margin-bottom:16px">
     <span>هذه أرقام تجريبية للتوضيح فقط، وليست بياناتك.</span>
     <button class="btn sm" id="clearDemo">امسحها وابدأ ببياناتي</button>
+  </div>
+  <div id="syncBar" class="demo-bar warn-bar" hidden style="margin-bottom:16px">
+    <span id="syncMsg"></span>
+    <span class="row-btns" id="syncBtns"></span>
   </div>
   <section class="view" id="view-overview"></section>
   <section class="view" id="view-expenses" hidden></section>
@@ -565,18 +570,19 @@ function demoData(){
 /* ================= التخزين ================= */
 // حساب claude.ai (db) إن توفّر، وإلا localStorage على هذا الجهاز.
 const store = {
-  mode: 'local', coll: null, dirty: new Set(), timer: null,
+  mode: 'local', coll: null, dirty: new Set(), timer: null, expected: false, localData: null,
   async init(){
     let loaded = null;
     try {
       if (window.claude && typeof window.claude.use === 'function'){
+        this.expected = true;
         const [db, user] = await Promise.all([window.claude.use('db'), window.claude.use('user')]);
         const id = user ? await user.id() : null;
         if (db && id){
           this.coll = db.collection('data/users/' + id);
           const snap = await Promise.race([
             this.coll.get(),
-            new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 10000))
+            new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 20000))
           ]);
           this.mode = 'cloud';
           if (!snap.empty){
@@ -592,7 +598,8 @@ const store = {
         }
       }
     } catch (e) { this.mode = 'local'; this.coll = null; }
-    if (!loaded && this.mode === 'local') loaded = this.readLocal();
+    if (this.mode === 'cloud') this.localData = this.readLocal();
+    else if (!loaded) loaded = this.readLocal();
     return loaded;
   },
   readLocal(){
@@ -600,7 +607,12 @@ const store = {
     return null;
   },
   writeLocal(){
-    try { localStorage.setItem(LS_KEY, JSON.stringify({core, months})); return true; } catch(e){ return false; }
+    // في وضع الحساب ما نلمس نسخة الجهاز القديمة لين تنتقل للحساب
+    try { localStorage.setItem(this.mode === 'cloud' ? LS_KEY + '.cloud' : LS_KEY, JSON.stringify({core, months})); return true; } catch(e){ return false; }
+  },
+  retireLocal(){
+    try { const raw = localStorage.getItem(LS_KEY); if (raw){ localStorage.setItem(LS_KEY + '.backup', raw); localStorage.removeItem(LS_KEY); } } catch(e){}
+    this.localData = null;
   },
   mark(...keys){
     keys.forEach(k => this.dirty.add(k));
@@ -2138,6 +2150,54 @@ $('#clearDemo').onclick = () => confirmSheet('سيتم مسح الأرقام ا�
   save('core', ...old); render();
 });
 
+/* ================= نقل بيانات الجهاز إلى الحساب ================= */
+function finCount(d){
+  const c = (d && d.core) || {}, l = c.laundry || {};
+  return (c.investments || []).length + (c.debts || []).length + (c.receivables || []).length
+    + (l.owed || []).length + (l.owes || []).length + ((c.khums || {}).payments || []).length
+    + Object.values((d && d.months) || {}).filter(m => m && ((m.items || []).length || (m.income || []).length)).length;
+}
+function syncBar(msg, btns){
+  const bar = $('#syncBar');
+  if (!msg){ bar.hidden = true; return; }
+  $('#syncMsg').textContent = msg;
+  $('#syncBtns').innerHTML = btns.map((b, i) => `<button class="btn sm${i === 0 ? ' primary' : ''}" data-sb="${i}">${esc(b[0])}</button>`).join('');
+  $('#syncBtns').querySelectorAll('[data-sb]').forEach(el => el.onclick = () => btns[+el.dataset.sb][1]());
+  bar.hidden = false;
+}
+async function adoptLocal(L){
+  core = normalizeCore(L.core); core.demo = false; months = L.months || {};
+  store.demoSaved = true;
+  ['core', ...Object.keys(months)].forEach(k => store.dirty.add(k));
+  clearTimeout(store.timer);
+  await store.flush();
+  if (store.dirty.size){ syncBar('ما قدرنا ننقل بياناتك لحسابك الحين. بياناتك لسا على هذا الجهاز، جرّب مرة ثانية.', [['حاول مرة ثانية', () => adoptLocal(L)]]); render(); return; }
+  store.retireLocal(); syncBar(null); render();
+  toast('تم — انتقلت بياناتك من هذا الجهاز إلى حسابك');
+}
+async function copyBackup(){
+  try { await navigator.clipboard.writeText(JSON.stringify(backupObj())); toast('نُسخت البيانات — الصقها في ملاحظاتك أو أرسلها لنفسك'); }
+  catch(e){ exportData(); }
+}
+async function reconcileDevice(loaded){
+  if (store.mode === 'cloud'){
+    const L = store.localData;
+    if (!L || !L.core || L.core.demo || !finCount(L)) return;
+    if (!loaded || !finCount(loaded)){ await adoptLocal(L); return; }
+    if (JSON.stringify(L) === JSON.stringify(loaded)){ store.retireLocal(); return; }
+    syncBar('لقينا بيانات محفوظة على هذا الجهاز تختلف عن اللي في حسابك. أيّها تعتمد؟', [
+      ['اعتمد بيانات هذا الجهاز', () => confirmSheet('بيانات هذا الجهاز بتحل محل اللي في حسابك.', 'نعم، اعتمدها', () => adoptLocal(L))],
+      ['خلّ بيانات الحساب', () => { store.retireLocal(); syncBar(null); toast('تمام — اعتمدنا بيانات حسابك'); }]
+    ]);
+    return;
+  }
+  if (core.demo) return;
+  syncBar(store.expected
+    ? 'ما قدرنا نوصل لحسابك الحين، فالتعديلات محفوظة على هذا الجهاز بس. حدّث الصفحة لما يكون النت أحسن.'
+    : 'بياناتك محفوظة على هذا الجوال بس، ولو غيّرته بتضيع. افتح الموقع وأنت مسجّل دخول في Claude وبتنتقل لحسابك تلقائيًا.',
+    [['حدّث الصفحة', () => location.reload()], ['انسخ نسخة احتياطية', copyBackup]]);
+}
+
 /* ================= البداية ================= */
 (async function boot(){
   const loaded = await store.init();
@@ -2146,6 +2206,7 @@ $('#clearDemo').onclick = () => confirmSheet('سيتم مسح الأرقام ا�
   if ((applyMyTasks() || taskMigrated) && !core.demo) save('core');
   setSync(store.mode === 'cloud' ? 'ok' : 'local');
   route();
+  await reconcileDevice(loaded);
 })();
 })();
 </script>
