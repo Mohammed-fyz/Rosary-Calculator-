@@ -2012,7 +2012,7 @@ function openSettings(){
       {id:'look', label:'المظهر', type:'select', options:LOOKS, value:getLook(), hint:'يُحفظ على هذا الجهاز.'}],
     onSave:v2 => { core.currency = v2.currency.slice(0, 8); save('core'); setLook(v2.look); },
     extra:`<div><b>نسخة احتياطية</b><p class="note" style="margin:4px 0 8px">${store.mode === 'cloud' ? 'بياناتك محفوظة في حسابك ولا يشوفها غيرك. النسخة الاحتياطية للاحتياط فقط.' : 'بياناتك محفوظة في متصفح هذا الجهاز فقط. صدّر نسخة احتياطية بشكل دوري حتى لا تضيع.'}</p>
-      <div class="row-btns"><button type="button" class="btn sm" id="exportBtn">تصدير (JSON)</button><button type="button" class="btn sm" id="copyBtn">نسخ البيانات</button><button type="button" class="btn sm" id="importBtn">استيراد ملف</button></div></div>
+      <div class="row-btns"><button type="button" class="btn sm" id="exportBtn">تصدير (JSON)</button><button type="button" class="btn sm" id="copyBtn">نسخ البيانات</button><button type="button" class="btn sm" id="importBtn">استيراد ملف</button><button type="button" class="btn sm" id="pasteBtn">لصق نسخة</button></div></div>
       <div><b>مسح كل شيء</b><p class="note" style="margin:4px 0 8px">يحذف كل الاستثمارات والديون والمصروفات وسجل الخمس.</p>
       <button type="button" class="btn sm danger" id="wipeBtn">امسح كل البيانات</button></div>`,
     noFocus:true,
@@ -2023,6 +2023,17 @@ function openSettings(){
         try { await navigator.clipboard.writeText(txt); toast('نُسخت البيانات'); } catch(e){ toast('تعذّر النسخ'); }
       };
       $('#importBtn').onclick = () => $('#importFile').click();
+      $('#pasteBtn').onclick = () => openSheet({
+        title:'لصق نسخة احتياطية',
+        note:'الصق هنا النص اللي نسخته بزر «نسخ البيانات». بيحل محل البيانات الحالية.',
+        fields:[{id:'txt', label:'النسخة', type:'textarea', value:''}],
+        saveLabel:'استورد',
+        onSave:v2 => {
+          let o; try { o = JSON.parse((v2.txt || '').trim()); } catch(err){ return 'النص ناقص أو غير صحيح. انسخه مرة ثانية كامل.'; }
+          if (!o || o.app !== 'wealth-ledger' || !o.core) return 'هذا النص مو نسخة من دفتر ثروتي.';
+          importData(o);
+        }
+      });
       $('#wipeBtn').onclick = () => confirmSheet('سيتم حذف كل بياناتك نهائيًا. صدّر نسخة احتياطية قبل إذا تبغى.', 'نعم، امسح كل شيء', wipe);
     }
   });
@@ -2047,15 +2058,17 @@ $('#importFile').addEventListener('change', e => {
   rd.onload = () => {
     let o; try { o = JSON.parse(rd.result); } catch(err){ toast('الملف غير صالح'); return; }
     if (!o || o.app !== 'wealth-ledger' || !o.core){ toast('هذا الملف ليس نسخة من دفتر ثروتي'); return; }
-    confirmSheet('سيتم استبدال بياناتك الحالية بمحتوى الملف.', 'نعم، استورد', async () => {
-      const old = Object.keys(months);
-      core = normalizeCore(o.core); months = o.months || {};
-      save('core', ...new Set([...old, ...Object.keys(months)]));
-      render(); toast('تم الاستيراد');
-    });
+    confirmSheet('سيتم استبدال بياناتك الحالية بمحتوى الملف.', 'نعم، استورد', () => importData(o));
   };
   rd.readAsText(f);
 });
+function importData(o){
+  const old = Object.keys(months);
+  core = normalizeCore(o.core); core.demo = false; months = o.months || {};
+  store.demoSaved = true;
+  save('core', ...new Set([...old, ...Object.keys(months)]));
+  render(); toast('تم الاستيراد');
+}
 async function wipe(){
   const keys = await store.wipeAll();
   core = emptyCore(); months = {};
