@@ -271,6 +271,9 @@
   .quick .full{grid-column:1 / -1}
   @media (min-width:860px){.quick{grid-template-columns:1.1fr 1.3fr 1fr 1.6fr auto}.quick .full{grid-column:auto}}
   .warn-bar{border:1px solid var(--brass)}
+  .src-split{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12.5px;margin-top:6px}
+  .src-own-t{color:var(--accent)} .src-inv-t{color:var(--brass)}
+  .chip.src-own{background:var(--accent-soft);color:var(--accent)} .chip.src-inv{background:var(--brass-soft);color:var(--brass)}
   .stats{display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr))}
   @media (min-width:860px){.stats{grid-template-columns:repeat(4,minmax(0,1fr))}}
   .stat{background:var(--surface-2);border-radius:12px;padding:10px 12px;min-width:0}
@@ -1132,6 +1135,12 @@ function withdraw(inv, P){
   inv.value = r2(inv.value - P);
   inv.khumsed = Math.min(inv.khumsed || 0, inv.value);
 }
+function paySrc(p){ return p.src || (p.from ? 'inv' : 'own'); }
+function srcTotals(list){
+  const own = sum(list.filter(p => paySrc(p) === 'own'), p => p.amount), inv = sum(list.filter(p => paySrc(p) === 'inv'), p => p.amount);
+  return {own, inv};
+}
+function srcChip(p){ return paySrc(p) === 'inv' ? `<span class="chip src-inv">من الاستثمارات${p.from ? ': ' + esc(p.from) : ''}</span>` : '<span class="chip src-own">من عندي</span>'; }
 function payDebt(id){
   const d = core.debts.find(x => x.id === id); if (!d) return;
   const suggest = d.monthly ? Math.min(d.monthly, d.amount) : d.amount;
@@ -1141,7 +1150,7 @@ function payDebt(id){
     fields:[
       moneyField('amount', 'المبلغ المسدّد', suggest),
       {id:'date', label:'التاريخ', type:'date', value:todayISO()},
-      {id:'from', label:'سدّدته من', type:'select', options:sourceOptions('لا تخصم من أي استثمار'), value:defaultSource(), hint:'يُخصم المبلغ من قيمة هذا الاستثمار تلقائيًا.'},
+      {id:'from', label:'دفعتها من', type:'select', options:[['own', 'من عندي (فلوسي الخاصة)'], ...core.investments.filter(i => i.value > 0).map(i => [i.id, `من الاستثمارات: ${i.name} (${plain(i.value)})`])], value:'own', hint:'لو اخترت استثمار، ينخصم المبلغ من قيمته تلقائيًا.'},
       {id:'asExpense', type:'check', label:'سجّلها أيضًا ضمن مصروفات الشهر', value:!!d.monthly, hint:'تظهر تحت بند «سداد ديون وأقساط» وتدخل في الميزانية.'},
       {id:'note', label:'ملاحظة', type:'text', placeholder:'مثلًا: قسط ديسمبر'}
     ],
@@ -1154,7 +1163,7 @@ function payDebt(id){
       const date = /^\d{4}-\d{2}-\d{2}$/.test(v2.date) ? v2.date : todayISO();
       if (src) withdraw(src, P);
       d.amount = r2(d.amount - P);
-      const pay = {id:uid(), date, amount:P, from:src ? src.name : '', note:v2.note};
+      const pay = {id:uid(), date, amount:P, src:src ? 'inv' : 'own', from:src ? src.name : '', fromId:src ? src.id : '', note:v2.note};
       if (v2.asExpense){
         const ex = {id:uid(), d:date, a:P, c:'debt', n:`${d.name}${v2.note ? ' — ' + v2.note : ''}`};
         monthDoc(monthKeyOf(date)).items.push(ex); pay.exp = ex.id; save(monthKeyOf(date));
@@ -1178,11 +1187,13 @@ function renderDebts(){
   const paidMonth = sum(all.filter(p => p.date.startsWith(mk)), p => p.amount);
   const monthlyDue = sum(core.debts.filter(d => d.amount > 0), d => Math.min(d.monthly || 0, d.amount));
   const pct = original ? Math.round((original - remaining) / original * 100) : 0;
+  const ST = srcTotals(all);
 
   v.innerHTML = `
     <div class="stats">
       <div class="stat"><span class="label">المتبقي عليّ</span><b class="${remaining ? 'down' : ''}">${money(remaining)}</b></div>
-      <div class="stat"><span class="label">سدّدت حتى الآن</span><b>${money(paidAll)}</b></div>
+      <div class="stat"><span class="label">سدّدت حتى الآن</span><b>${money(paidAll)}</b>
+        ${all.length ? `<span class="small"><span class="src-own-t">من عندي ${money(ST.own)}</span><br><span class="src-inv-t">من الاستثمارات ${money(ST.inv)}</span></span>` : ''}</div>
       <div class="stat"><span class="label">سدّدت في ${monthName(mk, true)}</span><b>${money(paidMonth)}</b>
         ${monthlyDue ? `<span class="small muted">من أقساط ${money(monthlyDue)}</span>` : ''}</div>
       <div class="stat"><span class="label">نسبة السداد الكلية</span><b><span class="num">${pct}%</span></b>
@@ -1204,6 +1215,7 @@ function renderDebts(){
             <div class="meter"><div style="width:${p}%"></div></div>
             <div class="debt-meta"><span>سدّدت ${money(paid)} من ${money(orig)} (<span class="num">${Math.round(p)}%</span>)</span>
               ${months ? `<span>يخلص بعد تقريبًا ${months} ${months === 1 ? 'شهر' : months <= 10 ? 'أشهر' : 'شهر'}</span>` : ''}</div>
+            ${(d.payments || []).length ? (() => { const t = srcTotals(d.payments); return `<div class="src-split"><span class="src-own-t">من عندي: ${money(t.own)}</span><span class="src-inv-t">من الاستثمارات: ${money(t.inv)}</span></div>`; })() : ''}
             <div class="row-btns">${done ? '' : `<button class="btn sm primary" data-pay-debt="${d.id}">سدّد دفعة</button>`}<button class="btn sm" data-edit-debt="${d.id}">تعديل</button></div>
           </div>`;}).join('') :
           `<div class="empty">ما عليك ديون مسجّلة. أضف أي قرض أو قسط أو سلفة وتابع تسديده.<button class="btn sm primary" id="addDebt2">أضف دين</button></div>`}</div>
@@ -1213,7 +1225,7 @@ function renderDebts(){
         <div class="list">${all.length ? all.map(p => `
           <button class="item" data-debt-pay="${p.debt.id}|${p.id}">
             <span class="t">${esc(p.debt.name)}</span>
-            <span class="s">${fmtDate(p.date)}${p.from ? ' · من ' + esc(p.from) : ''}${p.note ? ' · ' + esc(p.note) : ''}</span>
+            <span class="s">${srcChip(p)} ${fmtDate(p.date)}${p.note ? ' · ' + esc(p.note) : ''}</span>
             <span class="amt up">${money(p.amount)}</span></button>`).join('') :
           `<div class="empty">لما تسدّد دفعة من أي دين تظهر هنا.</div>`}</div>
       </div>
@@ -1227,13 +1239,16 @@ function renderDebts(){
     const d = core.debts.find(x => x.id === did); if (!d) return;
     const p = (d.payments || []).find(x => x.id === pid); if (!p) return;
     openSheet({
-      title:'دفعة تسديد', note:`${esc(d.name)} — ${money(p.amount)} بتاريخ ${fmtDate(p.date)}<br>حذف الدفعة يرجّع المبلغ للمتبقي من الدين${p.exp ? ' ويحذفها من المصروفات' : ''}.`,
-      fields:[{id:'note', label:'ملاحظة', type:'text', value:p.note}],
-      onSave:v2 => { p.note = v2.note; save('core'); },
+      title:'دفعة تسديد', note:`${esc(d.name)} — ${money(p.amount)} بتاريخ ${fmtDate(p.date)}<br>حذف الدفعة يرجّع المبلغ للمتبقي من الدين${p.exp ? ' ويحذفها من المصروفات' : ''}${paySrc(p) === 'inv' && p.fromId ? ' ويرجّعه للاستثمار' : ''}.`,
+      fields:[{id:'src', label:'دفعتها من', type:'select', options:[['own', 'من عندي'], ['inv', 'من الاستثمارات']], value:paySrc(p), hint:'تغييرها هنا للتسجيل بس، ما يحرّك أي مبلغ.'},
+        {id:'note', label:'ملاحظة', type:'text', value:p.note}],
+      onSave:v2 => { p.note = v2.note; p.src = v2.src; save('core'); },
       deleteLabel:'حذف الدفعة',
       onDelete:() => {
         d.payments = d.payments.filter(x => x !== p);
         d.amount = r2(d.amount + p.amount);
+        const inv = paySrc(p) === 'inv' && p.fromId ? core.investments.find(i => i.id === p.fromId) : null;
+        if (inv){ inv.value = r2(inv.value + p.amount); inv.cost = r2(inv.cost + p.amount); }
         if (p.exp){ const k = monthKeyOf(p.date), m = months[k]; if (m){ m.items = m.items.filter(x => x.id !== p.exp); save(k); } }
         save('core'); closeSheet(); render();
       }
